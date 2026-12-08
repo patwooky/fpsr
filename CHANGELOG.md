@@ -9,6 +9,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 None
 
 ---
+## [3.0.22] - 2026-12-08
+### Changed
+- **Python Reference Parity Alignment with Canonical C (`fpsr_algorithms.py` & `fpsr_algorithms_wrap.py`)**:
+  - **Quantised Switching (`fpsr_qs_base`)**:
+    - Aligned the final unipolar hash integer scaling multiplier from `1000000.0` (1e6) to `1000000000.0` (1e9), restoring bit-for-bit precision and deterministic parity with `fpsr_algo_base_reference.c`.
+    - Integrated `valueSeedOffset` into `fpsr_qs_base` (preserving Pythonic paired-list signatures `quantLevelsMinMax`, `streamsOffset`, and `quantOffsets`), allowing output stream decorrelation without shifting phase or quantisation intervals.
+    - Added complete type annotations across the `fpsr_qs_base` function definition.
+  - **Wrapper Implementations & Detail Dispatchers (`fpsr_algorithms_wrap.py`)**:
+    - Synchronized all embedded base algorithms (`fpsr_sm_base`, `fpsr_tm_base`, `fpsr_qs_base`) to canonical C reference signatures and logic.
+    - Updated `fpsr_sm_get_details`, `fpsr_tm_get_details`, and `fpsr_qs_get_details` to accept and pass `valueSeedOffset` and decoupled phase channels through to base generators and recursive LOD search probes.
+    - Updated `__main__` demonstration loops across all four algorithms (SM, TM, QS, BD) to use standardized parameter naming and invocations.
+
+### Fixed
+- **Toggled Modulo Scope & Phase Routing (`fpsr_algorithms_wrap.py`)**:
+  - Resolved a `NameError` in `fpsr_tm_base` caused by residual references to legacy parameter names (`seedInner`, `seedOuter`).
+  - Corrected internal routing to use `periodSwitchOffset`, decoupled dual plateau offsets (`periodAOffset` and `periodBOffset`), and `valueSeedOffset`.
+- **Quantised Switching Output Struct Initialization (`fpsr_algorithms_wrap.py`)**:
+  - Fixed an uninitialized `output` struct instantiation in `fpsr_qs_base` when populating `selected_stream_idx` and `randStreams`.
+
 ## [3.0.21] - 2026-11-24
 commit-id: 500ae0fa619d4c59d5bd3da99d45c3acdc130e5b
 ### Changed
