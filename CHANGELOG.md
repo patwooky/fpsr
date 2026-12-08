@@ -10,6 +10,7 @@ None
 
 ---
 ## [3.0.22] - 2026-12-08
+commit-id: 9f267d4ceee49962d2e442c22666ca433f938eb8
 ### Changed
 - **Python Reference Parity Alignment with Canonical C (`fpsr_algorithms.py` & `fpsr_algorithms_wrap.py`)**:
   - **Quantised Switching (`fpsr_qs_base`)**:
