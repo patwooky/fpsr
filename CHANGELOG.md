@@ -10,6 +10,7 @@ None
 
 ---
 ## [3.0.23] - 2026-12-09
+commit-id: 6049302ec0ae5822b614292e1c360d4fa3e38c71
 
 > [!WARNING]
 > **BREAKING CHANGE — Jupyter Notebook Analysis Suite Parity, Signature Alignment, and Output Vector Realignment**:
@@ -37,7 +38,7 @@ None
   - **Bitwise Decode (BD)**:
     - Restored return type annotations and aligned default parameters for `lod` and `max_search_frames` in `fpsr_bd_get_details` to match `fpsr_algorithms_wrap.py`.
     - Standardized `max_search_frames` in `seq_bd()` to 50 for consistent search boundary evaluation across all four engines.
-    
+
 ## [3.0.22] - 2026-12-08
 commit-id: 9f267d4ceee49962d2e442c22666ca433f938eb8
 
