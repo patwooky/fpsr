@@ -252,33 +252,37 @@
                     </div>
                 </div>
                 <div class="param-group" title="The minimum duration (in frames) for a value to hold.">
-                    <label for="sm_minHold">minHoldFrames</label>
+                    <label for="sm_holdMin">holdMin</label>
                     <div class="flex items-center space-x-2">
-                        <input id="sm_minHold" type="range" min="1" max="100" value="4" class="w-full">
-                        <span id="sm_minHoldValue" class="text-sm text-white w-10 text-right">4</span>
+                        <input id="sm_holdMin" type="range" min="1" max="100" value="4" class="w-full">
+                        <span id="sm_holdMinValue" class="text-sm text-white w-10 text-right">4</span>
                     </div>
                 </div>
                 <div class="param-group" title="The maximum duration (in frames) for a value to hold.">
-                    <label for="sm_maxHold">maxHoldFrames</label>
+                    <label for="sm_holdMax">holdMax</label>
                     <div class="flex items-center space-x-2">
-                        <input id="sm_maxHold" type="range" min="2" max="300" value="60" class="w-full">
-                        <span id="sm_maxHoldValue" class="text-sm text-white w-10 text-right">60</span>
+                        <input id="sm_holdMax" type="range" min="2" max="300" value="60" class="w-full">
+                        <span id="sm_holdMaxValue" class="text-sm text-white w-10 text-right">60</span>
                     </div>
                 </div>
                 <div class="param-group" title="The fixed interval at which a new hold duration is calculated.">
-                    <label for="sm_reseed">reseedInterval</label>
+                    <label for="sm_period">period</label>
                     <div class="flex items-center space-x-2">
-                        <input id="sm_reseed" type="range" min="1" max="500" value="108" class="w-full">
-                        <span id="sm_reseedValue" class="text-sm text-white w-10 text-right">108</span>
+                        <input id="sm_period" type="range" min="1" max="500" value="108" class="w-full">
+                        <span id="sm_periodValue" class="text-sm text-white w-10 text-right">108</span>
                     </div>
                 </div>
-                <div class="param-group" title="An offset for the random duration calculation to create unique sequences.">
-                    <label for="sm_seedInner">seedInner</label>
-                    <input id="sm_seedInner" type="number" value="456" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                <div class="param-group" title="An offset for the duration calculation to shift the sampling phase.">
+                    <label for="sm_periodOffset">periodOffset</label>
+                    <input id="sm_periodOffset" type="number" value="456" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
                 </div>
-                <div class="param-group" title="An offset for the final value calculation to create unique sequences.">
-                    <label for="sm_seedOuter">seedOuter</label>
-                    <input id="sm_seedOuter" type="number" value="123" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                <div class="param-group" title="An offset for the plateau calculation to shift the held coordinate phase.">
+                    <label for="sm_holdOffset">holdOffset</label>
+                    <input id="sm_holdOffset" type="number" value="123" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                </div>
+                <div class="param-group" title="An offset for the hashing seed to decorrelate output values.">
+                    <label for="sm_valueSeedOffset">valueSeedOffset</label>
+                    <input id="sm_valueSeedOffset" type="number" value="0" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
                 </div>
                 <div class="param-group" title="If checked, runs the final held number through one last randomization.">
                     <label for="sm_finalRandSwitch">finalRandSwitch</label>
@@ -295,36 +299,44 @@
                         <span id="tm_lodValue" class="text-sm text-white font-mono w-6 text-right">0</span>
                     </div>
                 </div>
-                <div class="param-group" title="The first hold duration (in frames).">
+                <div class="param-group" title="The hold duration for Period A.">
                     <label for="tm_periodA">periodA</label>
                     <div class="flex items-center space-x-2">
-                        <input id="tm_periodA" type="range" min="1" max="100" value="37" class="w-full">
-                        <span id="tm_periodAValue" class="text-sm text-white w-10 text-right">37</span>
+                        <input id="tm_periodA" type="range" min="1" max="100" value="10" class="w-full">
+                        <span id="tm_periodAValue" class="text-sm text-white w-10 text-right">10</span>
                     </div>
                 </div>
-                <div class="param-group" title="The second hold duration (in frames).">
+                <div class="param-group" title="The hold duration for Period B.">
                     <label for="tm_periodB">periodB</label>
                     <div class="flex items-center space-x-2">
-                        <input id="tm_periodB" type="range" min="1" max="100" value="25" class="w-full">
-                        <span id="tm_periodBValue" class="text-sm text-white w-10 text-right">25</span>
+                        <input id="tm_periodB" type="range" min="1" max="100" value="30" class="w-full">
+                        <span id="tm_periodBValue" class="text-sm text-white w-10 text-right">30</span>
                     </div>
                 </div>
-                <div class="param-group" title="The interval for toggling between periodA and periodB.">
+                <div class="param-group" title="The total cycle length for toggling between Period A and B.">
                     <label for="tm_periodSwitch">periodSwitch</label>
                     <div class="flex items-center space-x-2">
-                        <input id="tm_periodSwitch" type="range" min="1" max="100" value="54" class="w-full">
-                        <span id="tm_periodSwitchValue" class="text-sm text-white w-10 text-right">54</span>
+                        <input id="tm_periodSwitch" type="range" min="2" max="500" value="100" class="w-full">
+                        <span id="tm_periodSwitchValue" class="text-sm text-white w-10 text-right">100</span>
                     </div>
                 </div>
-                <div class="param-group" title="An offset for the toggle clock to de-sync it from the main clock.">
-                    <label for="tm_seedInner">seedInner</label>
-                    <input id="tm_seedInner" type="number" value="15" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                <div class="param-group" title="Offset for the switch cycle clock.">
+                    <label for="tm_periodSwitchOffset">periodSwitchOffset</label>
+                    <input id="tm_periodSwitchOffset" type="number" value="0" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
                 </div>
-                <div class="param-group" title="An offset for the main clock to create unique sequences.">
-                    <label for="tm_seedOuter">seedOuter</label>
-                    <input id="tm_seedOuter" type="number" value="0" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                <div class="param-group" title="Offset for the Period A plateau clock.">
+                    <label for="tm_periodAOffset">periodAOffset</label>
+                    <input id="tm_periodAOffset" type="number" value="0" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
                 </div>
-                <div class="param-group" title="If checked, runs the final held number through one last randomization.">
+                <div class="param-group" title="Offset for the Period B plateau clock.">
+                    <label for="tm_periodBOffset">periodBOffset</label>
+                    <input id="tm_periodBOffset" type="number" value="0" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                </div>
+                <div class="param-group" title="Offset for the hashing seed.">
+                    <label for="tm_valueSeedOffset">valueSeedOffset</label>
+                    <input id="tm_valueSeedOffset" type="number" value="0" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                </div>
+                <div class="param-group" title="If checked, runs the held number through a final randomization.">
                     <label for="tm_finalRandSwitch">finalRandSwitch</label>
                     <input id="tm_finalRandSwitch" type="checkbox" checked class="w-6 h-6 bg-gray-700 text-blue-500 border-gray-600 rounded-md">
                 </div>
@@ -339,51 +351,72 @@
                         <span id="qs_lodValue" class="text-sm text-white font-mono w-6 text-right">0</span>
                     </div>
                 </div>
-                <div class="param-group" title="The base frequency for the sine waves.">
+                <div class="param-group" title="Base frequency of the underlying sine wave for Stream 1.">
                     <label for="qs_baseWaveFreq">baseWaveFreq</label>
-                    <input id="qs_baseWaveFreq" type="number" value="0.0015" step="0.001" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                    <div class="flex items-center space-x-2">
+                        <input id="qs_baseWaveFreq" type="range" min="0.001" max="0.1" value="0.01" step="0.001" class="w-full">
+                        <span id="qs_baseWaveFreqValue" class="text-sm text-white w-12 text-right">0.010</span>
+                    </div>
                 </div>
-                <div class="param-group" title="A multiplier for the second stream's frequency.">
+                <div class="param-group" title="Frequency multiplier for Stream 2 relative to Stream 1.">
                     <label for="qs_stream2FreqMult">stream2FreqMult</label>
-                    <input id="qs_stream2FreqMult" type="number" value="5.8" step="0.1" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                    <div class="flex items-center space-x-2">
+                        <input id="qs_stream2FreqMult" type="range" min="0.1" max="10.0" value="3.7" step="0.1" class="w-full">
+                        <span id="qs_stream2FreqMultValue" class="text-sm text-white w-10 text-right">3.7</span>
+                    </div>
                 </div>
-                <div class="param-group" title="The minimum number of quantization levels.">
-                    <label for="qs_quantMin">quantLevelsMin</label>
-                    <input id="qs_quantMin" type="number" value="4" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                <div class="param-group" title="Minimum number of quantization levels.">
+                    <label for="qs_quantLevelsMin">quantLevelsMin</label>
+                    <div class="flex items-center space-x-2">
+                        <input id="qs_quantLevelsMin" type="range" min="2" max="32" value="2" class="w-full">
+                        <span id="qs_quantLevelsMinValue" class="text-sm text-white w-10 text-right">2</span>
+                    </div>
                 </div>
-                <div class="param-group" title="The maximum number of quantization levels.">
-                    <label for="qs_quantMax">quantLevelsMax</label>
-                    <input id="qs_quantMax" type="number" value="12" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                <div class="param-group" title="Maximum number of quantization levels.">
+                    <label for="qs_quantLevelsMax">quantLevelsMax</label>
+                    <div class="flex items-center space-x-2">
+                        <input id="qs_quantLevelsMax" type="range" min="2" max="64" value="8" class="w-full">
+                        <span id="qs_quantLevelsMaxValue" class="text-sm text-white w-10 text-right">8</span>
+                    </div>
                 </div>
-                 <div class="param-group" title="The duration (in frames) before switching between streams.">
-                    <label for="qs_streamSwitchDur">streamSwitchDur</label>
-                    <input id="qs_streamSwitchDur" type="number" value="38" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                <div class="param-group" title="Phase offset for Stream 1.">
+                    <label for="qs_stream1Offset">stream1Offset</label>
+                    <input id="qs_stream1Offset" type="number" value="0" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
                 </div>
-                <div class="param-group" title="The duration (in frames) stream 1 holds its quantization level.">
-                    <label for="qs_stream1QuantDur">stream1QuantDur</label>
-                    <input id="qs_stream1QuantDur" type="number" value="12" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                <div class="param-group" title="Phase offset for Stream 2.">
+                    <label for="qs_stream2Offset">stream2Offset</label>
+                    <input id="qs_stream2Offset" type="number" value="0" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
                 </div>
-                 <div class="param-group" title="The duration (in frames) stream 2 holds its quantization level.">
-                    <label for="qs_stream2QuantDur">stream2QuantDur</label>
-                    <input id="qs_stream2QuantDur" type="number" value="43" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
-                </div>
-                <div class="param-group" title="Phase offset for stream 1's sine wave.">
-                    <label for="qs_streamOffset1">streamOffset1</label>
-                    <input id="qs_streamOffset1" type="number" value="10" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
-                </div>
-                <div class="param-group" title="Phase offset for stream 2's sine wave.">
-                    <label for="qs_streamOffset2">streamOffset2</label>
-                    <input id="qs_streamOffset2" type="number" value="46" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
-                </div>
-                <div class="param-group" title="Seed offset for stream 1's quantization selection.">
+                <div class="param-group" title="Offset for Stream 1 quantization re-seed cycle.">
                     <label for="qs_quantOffset1">quantOffset1</label>
-                    <input id="qs_quantOffset1" type="number" value="10" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                    <input id="qs_quantOffset1" type="number" value="0" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
                 </div>
-                <div class="param-group" title="Seed offset for stream 2's quantization selection.">
+                <div class="param-group" title="Offset for Stream 2 quantization re-seed cycle.">
                     <label for="qs_quantOffset2">quantOffset2</label>
-                    <input id="qs_quantOffset2" type="number" value="81" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                    <input id="qs_quantOffset2" type="number" value="0" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
                 </div>
-                <div class="param-group" title="If checked, runs the final quantized value through one last randomization.">
+                <div class="param-group" title="Duration between stream switches.">
+                    <label for="qs_streamSwitchDur">streamSwitchDur</label>
+                    <div class="flex items-center space-x-2">
+                        <input id="qs_streamSwitchDur" type="range" min="10" max="500" value="100" class="w-full">
+                        <span id="qs_streamSwitchDurValue" class="text-sm text-white w-10 text-right">100</span>
+                    </div>
+                </div>
+                <div class="param-group" title="Interval between quantization level changes for Stream 1.">
+                    <label for="qs_stream1QuantDur">stream1QuantDur</label>
+                    <div class="flex items-center space-x-2">
+                        <input id="qs_stream1QuantDur" type="range" min="5" max="200" value="20" class="w-full">
+                        <span id="qs_stream1QuantDurValue" class="text-sm text-white w-10 text-right">20</span>
+                    </div>
+                </div>
+                <div class="param-group" title="Interval between quantization level changes for Stream 2.">
+                    <label for="qs_stream2QuantDur">stream2QuantDur</label>
+                    <div class="flex items-center space-x-2">
+                        <input id="qs_stream2QuantDur" type="range" min="5" max="200" value="50" class="w-full">
+                        <span id="qs_stream2QuantDurValue" class="text-sm text-white w-10 text-right">50</span>
+                    </div>
+                </div>
+                <div class="param-group" title="Hash the output to produce random values instead of raw steps.">
                     <label for="qs_finalRandSwitch">finalRandSwitch</label>
                     <input id="qs_finalRandSwitch" type="checkbox" checked class="w-6 h-6 bg-gray-700 text-blue-500 border-gray-600 rounded-md">
                 </div>
@@ -398,52 +431,64 @@
                         <span id="bd_lodValue" class="text-sm text-white font-mono w-6 text-right">0</span>
                     </div>
                 </div>
-                <div class="param-group" title="The size of the macro-rhythm in frames. Defines the 'master loop' size.">
+                <div class="param-group" title="Size of the bitstream block.">
                     <label for="bd_blockSize">blockSize</label>
-                    <input id="bd_blockSize" type="number" value="64" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                    <div class="flex items-center space-x-2">
+                        <input id="bd_blockSize" type="range" min="8" max="256" value="64" step="8" class="w-full">
+                        <span id="bd_blockSizeValue" class="text-sm text-white w-10 text-right">64</span>
+                    </div>
                 </div>
-                <div class="param-group" title="The number of parallel bitstreams to generate and combine.">
+                <div class="param-group" title="Number of parallel bitstreams to generate and combine.">
                     <label for="bd_streamsNumber">streamsNumber</label>
-                    <input id="bd_streamsNumber" type="number" value="3" min="1" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                    <div class="flex items-center space-x-2">
+                        <input id="bd_streamsNumber" type="range" min="1" max="16" value="4" class="w-full">
+                        <span id="bd_streamsNumberValue" class="text-sm text-white w-10 text-right">4</span>
+                    </div>
                 </div>
-                <div class="param-group" title="The frame offset between each parallel stream's seed.">
+                <div class="param-group" title="Offset multiplier between consecutive stream seeds.">
                     <label for="bd_streamsOffset">streamsOffset</label>
-                    <input id="bd_streamsOffset" type="number" value="11" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                    <input id="bd_streamsOffset" type="number" value="123" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
                 </div>
-                <div class="param-group" title="An additional seed offset for the final value calculation.">
-                    <label for="bd_valueSeedOffset">valueSeedOffset</label>
-                    <input id="bd_valueSeedOffset" type="number" value="78901" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
-                </div>
-                <div class="param-group" title="The unary (intra-stream) operation applied to each bitstream.">
+                <div class="param-group" title="Operation applied to individual streams before combination.">
                     <label for="bd_intraOp">intraOp</label>
                     <select id="bd_intraOp" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
                         <option value="none">none</option>
                         <option value="not">not</option>
                         <option value="lshift">lshift</option>
                         <option value="rshift">rshift</option>
-                        <option value="rotl">rotl</option>
+                        <option value="rotl" selected>rotl</option>
                         <option value="rotr">rotr</option>
                         <option value="lshift_dynamic">lshift_dynamic</option>
                         <option value="rshift_dynamic">rshift_dynamic</option>
-                        <option value="rotl_dynamic" selected>rotl_dynamic</option>
+                        <option value="rotl_dynamic">rotl_dynamic</option>
                         <option value="rotr_dynamic">rotr_dynamic</option>
                     </select>
                 </div>
-                <div class="param-group" title="The binary (inter-stream) operation to combine multiple transformed streams.">
+                <div class="param-group" title="Number of bits used for dynamic shift mask.">
+                    <label for="bd_dynamicShiftBits">dynamicShiftBits</label>
+                    <div class="flex items-center space-x-2">
+                        <input id="bd_dynamicShiftBits" type="range" min="1" max="6" value="3" class="w-full">
+                        <span id="bd_dynamicShiftBitsValue" class="text-sm text-white w-10 text-right">3</span>
+                    </div>
+                </div>
+                <div class="param-group" title="Static shift amount for static shift/rotate operations.">
+                    <label for="bd_staticShiftAmount">staticShiftAmount</label>
+                    <div class="flex items-center space-x-2">
+                        <input id="bd_staticShiftAmount" type="range" min="0" max="63" value="1" class="w-full">
+                        <span id="bd_staticShiftAmountValue" class="text-sm text-white w-10 text-right">1</span>
+                    </div>
+                </div>
+                <div class="param-group" title="Operation used to combine all streams together.">
                     <label for="bd_interOp">interOp</label>
                     <select id="bd_interOp" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
-                        <option value="xor">xor</option>
+                        <option value="xor" selected>xor</option>
                         <option value="or">or</option>
-                        <option value="and" selected>and</option>
+                        <option value="and">and</option>
                     </select>
                 </div>
-                <div class="param-group" title="For static ops (lshift, rshift, etc.), the fixed number of bits to shift.">
-                    <label for="bd_staticShiftAmount">staticShiftAmount</label>
-                    <input id="bd_staticShiftAmount" type="number" value="1" min="0" max="63" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
-                </div>
-                <div class="param-group" title="For dynamic ops, the number of controller bits to read (1-6) to determine the shift amount.">
-                    <label for="bd_dynamicShiftBits">dynamicShiftBits</label>
-                    <input id="bd_dynamicShiftBits" type="number" value="6" min="1" max="6" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                <div class="param-group" title="Offset added to final hash seed.">
+                    <label for="bd_valueSeedOffset">valueSeedOffset</label>
+                    <input id="bd_valueSeedOffset" type="number" value="0" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
                 </div>
             </div>
 
@@ -585,12 +630,15 @@
   function readParams() {
     var sm = {
       lod: parseInt($('sm_lod').value, 10) || 0,
-      minHold: big('sm_minHold', 4), maxHold: big('sm_maxHold', 60),
-      reseedInterval: big('sm_reseed', 108),
-      seedInner: big('sm_seedInner', 456), seedOuter: big('sm_seedOuter', 123),
+      holdMin: big('sm_holdMin', 4),
+      holdMax: big('sm_holdMax', 60),
+      period: big('sm_period', 108),
+      periodOffset: big('sm_periodOffset', 456),
+      holdOffset: big('sm_holdOffset', 123),
+      valueSeedOffset: big('sm_valueSeedOffset', 0),
       finalRandSwitch: chk('sm_finalRandSwitch')
     };
-    if (sm.minHold > sm.maxHold) sm.minHold = sm.maxHold;
+    if (sm.holdMin > sm.holdMax) sm.holdMin = sm.holdMax;
     return {
       frameMultiplier: num('global_frameMultiplierInput', 1.0),
       segBlockLength: Math.max(1, Math.round(num('global_segBlockLength', 5))),
@@ -598,31 +646,41 @@
       sm: sm,
       tm: {
         lod: parseInt($('tm_lod').value, 10) || 0,
-        periodA: big('tm_periodA', 37), periodB: big('tm_periodB', 25),
-        periodSwitch: big('tm_periodSwitch', 54),
-        seedInner: big('tm_seedInner', 15), seedOuter: big('tm_seedOuter', 0),
+        periodA: big('tm_periodA', 10),
+        periodB: big('tm_periodB', 30),
+        periodSwitch: big('tm_periodSwitch', 100),
+        periodSwitchOffset: big('tm_periodSwitchOffset', 0),
+        periodAOffset: big('tm_periodAOffset', 0),
+        periodBOffset: big('tm_periodBOffset', 0),
+        valueSeedOffset: big('tm_valueSeedOffset', 0),
         finalRandSwitch: chk('tm_finalRandSwitch')
       },
       qs: {
         lod: parseInt($('qs_lod').value, 10) || 0,
-        baseWaveFreq: num('qs_baseWaveFreq', 0.0015),
-        stream2FreqMult: num('qs_stream2FreqMult', 5.8),
-        quantLevelsMinMax: [Math.round(num('qs_quantMin', 4)), Math.round(num('qs_quantMax', 12))],
-        streamsOffset: [Math.round(num('qs_streamOffset1', 10)), Math.round(num('qs_streamOffset2', 46))],
-        quantOffsets: [Math.round(num('qs_quantOffset1', 10)), Math.round(num('qs_quantOffset2', 81))],
-        streamSwitchDur: big('qs_streamSwitchDur', 38),
-        stream1QuantDur: big('qs_stream1QuantDur', 12),
-        stream2QuantDur: big('qs_stream2QuantDur', 43),
-        finalRandSwitch: chk('qs_finalRandSwitch'), sine_lod_level: 0
+        baseWaveFreq: num('qs_baseWaveFreq', 0.01),
+        stream2FreqMult: num('qs_stream2FreqMult', 3.7),
+        quantLevelsMin: big('qs_quantLevelsMin', 2),
+        quantLevelsMax: big('qs_quantLevelsMax', 8),
+        stream1Offset: big('qs_stream1Offset', 0),
+        stream2Offset: big('qs_stream2Offset', 0),
+        quantOffset1: big('qs_quantOffset1', 0),
+        quantOffset2: big('qs_quantOffset2', 0),
+        streamSwitchDur: big('qs_streamSwitchDur', 100),
+        stream1QuantDur: big('qs_stream1QuantDur', 20),
+        stream2QuantDur: big('qs_stream2QuantDur', 50),
+        finalRandSwitch: chk('qs_finalRandSwitch'),
+        sine_lod_level: 0
       },
       bd: {
         lod: parseInt($('bd_lod').value, 10) || 0,
         blockSize: big('bd_blockSize', 64),
-        streamsNumber: Math.max(1, Math.round(num('bd_streamsNumber', 3))),
-        streamsOffset: big('bd_streamsOffset', 11),
-        intraOp: $('bd_intraOp').value, dynamicShiftBits: Math.round(num('bd_dynamicShiftBits', 6)),
-        staticShiftAmount: Math.round(num('bd_staticShiftAmount', 1)),
-        interOp: $('bd_interOp').value, valueSeedOffset: big('bd_valueSeedOffset', 78901)
+        streamsNumber: Math.max(1, Math.round(num('bd_streamsNumber', 4))),
+        streamsOffset: big('bd_streamsOffset', 123),
+        intraOp: $('bd_intraOp').value,
+        dynamicShiftBits: Math.round(num('bd_dynamicShiftBits', 3)),
+        staticShiftAmount: big('bd_staticShiftAmount', 1),
+        interOp: $('bd_interOp').value,
+        valueSeedOffset: big('bd_valueSeedOffset', 0)
       },
       st_a: { minHold: 10, maxHold: 60 },
       st_b: { minHold: 10, threshold: 0.10 },
@@ -1041,7 +1099,7 @@
   $('pasteBtn').addEventListener('click', function () { loadCSVText($('pasteBox').value); });
   $('sampleBtn').addEventListener('click', function () {
     var params = readParams();
-    params.sm = { lod: 0, minHold: 8n, maxHold: 30n, reseedInterval: 60n, seedInner: -7n, seedOuter: 5n, finalRandSwitch: 1 };
+    params.sm = { lod: 0, holdMin: 8n, holdMax: 30n, period: 60n, periodOffset: -7n, holdOffset: 5n, valueSeedOffset: 0n, finalRandSwitch: 1 };
     var values = [];
     for (var f = 0; f < 400; f++) values.push(getFpsrValue(f, 'SM', params));
     loadData(values, values.map(function () { return 1; }), '400 rows (sample: SM 8/30/60, seeds -7/5)');
@@ -1139,10 +1197,27 @@
   $('newSeedsButton').addEventListener('click', function () {
     // New seeds for the active algorithm, as in the visualiser.
     var r = function () { return Math.floor(Math.random() * 100000); };
-    if (activeAlgorithm === 'SM') { $('sm_seedInner').value = String(r()); $('sm_seedOuter').value = String(r()); }
-    if (activeAlgorithm === 'TM') { $('tm_seedInner').value = String(r()); $('tm_seedOuter').value = String(r()); }
-    if (activeAlgorithm === 'QS') { $('qs_streamOffset1').value = String(r()); $('qs_streamOffset2').value = String(r()); }
-    if (activeAlgorithm === 'BD') { $('bd_valueSeedOffset').value = String(r()); }
+    if (activeAlgorithm === 'SM') {
+      $('sm_periodOffset').value = String(r());
+      $('sm_holdOffset').value = String(r());
+      $('sm_valueSeedOffset').value = '0';
+    }
+    if (activeAlgorithm === 'TM') {
+      $('tm_periodSwitchOffset').value = String(r());
+      $('tm_periodAOffset').value = String(r());
+      $('tm_periodBOffset').value = String(r());
+      $('tm_valueSeedOffset').value = '0';
+    }
+    if (activeAlgorithm === 'QS') {
+      $('qs_stream1Offset').value = String(r());
+      $('qs_stream2Offset').value = String(r());
+      $('qs_quantOffset1').value = String(r());
+      $('qs_quantOffset2').value = String(r());
+    }
+    if (activeAlgorithm === 'BD') {
+      $('bd_streamsOffset').value = String(r());
+      $('bd_valueSeedOffset').value = String(r());
+    }
     scrub = 0; $('scrubSlider').value = '0'; $('scrubReadout').textContent = 'seed +0';
     refresh();
   });
@@ -1294,13 +1369,13 @@
     });
   });
   var PANEL_INPUTS = [
-    'sm_lod', 'sm_minHold', 'sm_maxHold', 'sm_reseed', 'sm_seedInner', 'sm_seedOuter', 'sm_finalRandSwitch',
-    'tm_lod', 'tm_periodA', 'tm_periodB', 'tm_periodSwitch', 'tm_seedInner', 'tm_seedOuter', 'tm_finalRandSwitch',
-    'qs_lod', 'qs_baseWaveFreq', 'qs_stream2FreqMult', 'qs_quantMin', 'qs_quantMax',
-    'qs_streamSwitchDur', 'qs_stream1QuantDur', 'qs_stream2QuantDur',
-    'qs_streamOffset1', 'qs_streamOffset2', 'qs_quantOffset1', 'qs_quantOffset2', 'qs_finalRandSwitch',
+    'sm_lod', 'sm_holdMin', 'sm_holdMax', 'sm_period', 'sm_periodOffset', 'sm_holdOffset', 'sm_valueSeedOffset', 'sm_finalRandSwitch',
+    'tm_lod', 'tm_periodA', 'tm_periodB', 'tm_periodSwitch', 'tm_periodSwitchOffset', 'tm_periodAOffset', 'tm_periodBOffset', 'tm_valueSeedOffset', 'tm_finalRandSwitch',
+    'qs_lod', 'qs_baseWaveFreq', 'qs_stream2FreqMult', 'qs_quantLevelsMin', 'qs_quantLevelsMax',
+    'qs_stream1Offset', 'qs_stream2Offset', 'qs_quantOffset1', 'qs_quantOffset2',
+    'qs_streamSwitchDur', 'qs_stream1QuantDur', 'qs_stream2QuantDur', 'qs_finalRandSwitch',
     'bd_lod', 'bd_blockSize', 'bd_streamsNumber', 'bd_streamsOffset', 'bd_intraOp',
-    'bd_interOp', 'bd_staticShiftAmount', 'bd_dynamicShiftBits', 'bd_valueSeedOffset',
+    'bd_dynamicShiftBits', 'bd_staticShiftAmount', 'bd_interOp', 'bd_valueSeedOffset',
     'global_frameMultiplier', 'global_frameMultiplierInput', 'global_segBlockLength', 'global_varispeedHoldBlockCount'
   ];
   PANEL_INPUTS.forEach(function (id) {

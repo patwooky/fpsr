@@ -203,33 +203,37 @@
                     </div>
                 </div>
                 <div class="param-group" title="The minimum duration (in frames) for a value to hold.">
-                    <label for="sm_minHold">minHoldFrames</label>
+                    <label for="sm_holdMin">holdMin</label>
                     <div class="flex items-center space-x-2">
-                        <input id="sm_minHold" type="range" min="1" max="100" value="4" class="w-full">
-                        <span id="sm_minHoldValue" class="text-sm text-white w-10 text-right">4</span>
+                        <input id="sm_holdMin" type="range" min="1" max="100" value="4" class="w-full">
+                        <span id="sm_holdMinValue" class="text-sm text-white w-10 text-right">4</span>
                     </div>
                 </div>
                 <div class="param-group" title="The maximum duration (in frames) for a value to hold.">
-                    <label for="sm_maxHold">maxHoldFrames</label>
+                    <label for="sm_holdMax">holdMax</label>
                     <div class="flex items-center space-x-2">
-                        <input id="sm_maxHold" type="range" min="2" max="300" value="60" class="w-full">
-                        <span id="sm_maxHoldValue" class="text-sm text-white w-10 text-right">60</span>
+                        <input id="sm_holdMax" type="range" min="2" max="300" value="60" class="w-full">
+                        <span id="sm_holdMaxValue" class="text-sm text-white w-10 text-right">60</span>
                     </div>
                 </div>
                 <div class="param-group" title="The fixed interval at which a new hold duration is calculated.">
-                    <label for="sm_reseed">reseedInterval</label>
+                    <label for="sm_period">period</label>
                     <div class="flex items-center space-x-2">
-                        <input id="sm_reseed" type="range" min="1" max="500" value="108" class="w-full">
-                        <span id="sm_reseedValue" class="text-sm text-white w-10 text-right">108</span>
+                        <input id="sm_period" type="range" min="1" max="500" value="108" class="w-full">
+                        <span id="sm_periodValue" class="text-sm text-white w-10 text-right">108</span>
                     </div>
                 </div>
-                <div class="param-group" title="An offset for the random duration calculation to create unique sequences.">
-                    <label for="sm_seedInner">seedInner</label>
-                    <input id="sm_seedInner" type="number" value="456" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                <div class="param-group" title="An offset for the duration calculation to shift the sampling phase.">
+                    <label for="sm_periodOffset">periodOffset</label>
+                    <input id="sm_periodOffset" type="number" value="456" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
                 </div>
-                <div class="param-group" title="An offset for the final value calculation to create unique sequences.">
-                    <label for="sm_seedOuter">seedOuter</label>
-                    <input id="sm_seedOuter" type="number" value="123" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                <div class="param-group" title="An offset for the plateau calculation to shift the held coordinate phase.">
+                    <label for="sm_holdOffset">holdOffset</label>
+                    <input id="sm_holdOffset" type="number" value="123" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                </div>
+                <div class="param-group" title="An offset for the hashing seed to decorrelate output values.">
+                    <label for="sm_valueSeedOffset">valueSeedOffset</label>
+                    <input id="sm_valueSeedOffset" type="number" value="0" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
                 </div>
                 <div class="param-group" title="If checked, runs the final held number through one last randomization.">
                     <label for="sm_finalRandSwitch">finalRandSwitch</label>
@@ -238,7 +242,7 @@
             </div>
 
             <!-- TM Panel -->
-            <div id="panel-TM" class="param-grid" style="display: none;">
+            <div id="panel-TM" class="param-grid hidden">
                 <div class="param-group" title="The Level of Detail (LOD). 0 = Value only, 1 = Value + Change Detection, 2 = Value + Progress + Boundary Search.">
                     <label for="tm_lod">Level of Detail (LOD)</label>
                     <div class="flex items-center space-x-2">
@@ -246,43 +250,51 @@
                         <span id="tm_lodValue" class="text-sm text-white font-mono w-6 text-right">0</span>
                     </div>
                 </div>
-                <div class="param-group" title="The first hold duration (in frames).">
+                <div class="param-group" title="The hold duration for Period A.">
                     <label for="tm_periodA">periodA</label>
                     <div class="flex items-center space-x-2">
-                        <input id="tm_periodA" type="range" min="1" max="100" value="37" class="w-full">
-                        <span id="tm_periodAValue" class="text-sm text-white w-10 text-right">37</span>
+                        <input id="tm_periodA" type="range" min="1" max="100" value="10" class="w-full">
+                        <span id="tm_periodAValue" class="text-sm text-white w-10 text-right">10</span>
                     </div>
                 </div>
-                <div class="param-group" title="The second hold duration (in frames).">
+                <div class="param-group" title="The hold duration for Period B.">
                     <label for="tm_periodB">periodB</label>
                     <div class="flex items-center space-x-2">
-                        <input id="tm_periodB" type="range" min="1" max="100" value="25" class="w-full">
-                        <span id="tm_periodBValue" class="text-sm text-white w-10 text-right">25</span>
+                        <input id="tm_periodB" type="range" min="1" max="100" value="30" class="w-full">
+                        <span id="tm_periodBValue" class="text-sm text-white w-10 text-right">30</span>
                     </div>
                 </div>
-                <div class="param-group" title="The interval for toggling between periodA and periodB.">
+                <div class="param-group" title="The total cycle length for toggling between Period A and B.">
                     <label for="tm_periodSwitch">periodSwitch</label>
                     <div class="flex items-center space-x-2">
-                        <input id="tm_periodSwitch" type="range" min="1" max="100" value="54" class="w-full">
-                        <span id="tm_periodSwitchValue" class="text-sm text-white w-10 text-right">54</span>
+                        <input id="tm_periodSwitch" type="range" min="2" max="500" value="100" class="w-full">
+                        <span id="tm_periodSwitchValue" class="text-sm text-white w-10 text-right">100</span>
                     </div>
                 </div>
-                <div class="param-group" title="An offset for the toggle clock to de-sync it from the main clock.">
-                    <label for="tm_seedInner">seedInner</label>
-                    <input id="tm_seedInner" type="number" value="15" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                <div class="param-group" title="Offset for the switch cycle clock.">
+                    <label for="tm_periodSwitchOffset">periodSwitchOffset</label>
+                    <input id="tm_periodSwitchOffset" type="number" value="0" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
                 </div>
-                <div class="param-group" title="An offset for the main clock to create unique sequences.">
-                    <label for="tm_seedOuter">seedOuter</label>
-                    <input id="tm_seedOuter" type="number" value="0" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                <div class="param-group" title="Offset for the Period A plateau clock.">
+                    <label for="tm_periodAOffset">periodAOffset</label>
+                    <input id="tm_periodAOffset" type="number" value="0" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
                 </div>
-                <div class="param-group" title="If checked, runs the final held number through one last randomization.">
+                <div class="param-group" title="Offset for the Period B plateau clock.">
+                    <label for="tm_periodBOffset">periodBOffset</label>
+                    <input id="tm_periodBOffset" type="number" value="0" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                </div>
+                <div class="param-group" title="Offset for the hashing seed.">
+                    <label for="tm_valueSeedOffset">valueSeedOffset</label>
+                    <input id="tm_valueSeedOffset" type="number" value="0" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                </div>
+                <div class="param-group" title="If checked, runs the held number through a final randomization.">
                     <label for="tm_finalRandSwitch">finalRandSwitch</label>
                     <input id="tm_finalRandSwitch" type="checkbox" checked class="w-6 h-6 bg-gray-700 text-blue-500 border-gray-600 rounded-md">
                 </div>
             </div>
 
             <!-- QS Panel -->
-            <div id="panel-QS" class="param-grid" style="display: none;">
+            <div id="panel-QS" class="param-grid hidden">
                 <div class="param-group" title="The Level of Detail (LOD). 0 = Value only, 1 = Value + Change Detection, 2 = Value + Progress + Boundary Search.">
                     <label for="qs_lod">Level of Detail (LOD)</label>
                     <div class="flex items-center space-x-2">
@@ -290,58 +302,79 @@
                         <span id="qs_lodValue" class="text-sm text-white font-mono w-6 text-right">0</span>
                     </div>
                 </div>
-                <div class="param-group" title="The base frequency for the sine waves.">
+                <div class="param-group" title="Base frequency of the underlying sine wave for Stream 1.">
                     <label for="qs_baseWaveFreq">baseWaveFreq</label>
-                    <input id="qs_baseWaveFreq" type="number" value="0.0015" step="0.001" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                    <div class="flex items-center space-x-2">
+                        <input id="qs_baseWaveFreq" type="range" min="0.001" max="0.1" value="0.01" step="0.001" class="w-full">
+                        <span id="qs_baseWaveFreqValue" class="text-sm text-white w-12 text-right">0.010</span>
+                    </div>
                 </div>
-                <div class="param-group" title="A multiplier for the second stream's frequency.">
+                <div class="param-group" title="Frequency multiplier for Stream 2 relative to Stream 1.">
                     <label for="qs_stream2FreqMult">stream2FreqMult</label>
-                    <input id="qs_stream2FreqMult" type="number" value="5.8" step="0.1" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                    <div class="flex items-center space-x-2">
+                        <input id="qs_stream2FreqMult" type="range" min="0.1" max="10.0" value="3.7" step="0.1" class="w-full">
+                        <span id="qs_stream2FreqMultValue" class="text-sm text-white w-10 text-right">3.7</span>
+                    </div>
                 </div>
-                <div class="param-group" title="The minimum number of quantization levels.">
-                    <label for="qs_quantMin">quantLevelsMin</label>
-                    <input id="qs_quantMin" type="number" value="4" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                <div class="param-group" title="Minimum number of quantization levels.">
+                    <label for="qs_quantLevelsMin">quantLevelsMin</label>
+                    <div class="flex items-center space-x-2">
+                        <input id="qs_quantLevelsMin" type="range" min="2" max="32" value="2" class="w-full">
+                        <span id="qs_quantLevelsMinValue" class="text-sm text-white w-10 text-right">2</span>
+                    </div>
                 </div>
-                <div class="param-group" title="The maximum number of quantization levels.">
-                    <label for="qs_quantMax">quantLevelsMax</label>
-                    <input id="qs_quantMax" type="number" value="12" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                <div class="param-group" title="Maximum number of quantization levels.">
+                    <label for="qs_quantLevelsMax">quantLevelsMax</label>
+                    <div class="flex items-center space-x-2">
+                        <input id="qs_quantLevelsMax" type="range" min="2" max="64" value="8" class="w-full">
+                        <span id="qs_quantLevelsMaxValue" class="text-sm text-white w-10 text-right">8</span>
+                    </div>
                 </div>
-                 <div class="param-group" title="The duration (in frames) before switching between streams.">
-                    <label for="qs_streamSwitchDur">streamSwitchDur</label>
-                    <input id="qs_streamSwitchDur" type="number" value="38" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                <div class="param-group" title="Phase offset for Stream 1.">
+                    <label for="qs_stream1Offset">stream1Offset</label>
+                    <input id="qs_stream1Offset" type="number" value="0" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
                 </div>
-                <div class="param-group" title="The duration (in frames) stream 1 holds its quantization level.">
-                    <label for="qs_stream1QuantDur">stream1QuantDur</label>
-                    <input id="qs_stream1QuantDur" type="number" value="12" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                <div class="param-group" title="Phase offset for Stream 2.">
+                    <label for="qs_stream2Offset">stream2Offset</label>
+                    <input id="qs_stream2Offset" type="number" value="0" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
                 </div>
-                 <div class="param-group" title="The duration (in frames) stream 2 holds its quantization level.">
-                    <label for="qs_stream2QuantDur">stream2QuantDur</label>
-                    <input id="qs_stream2QuantDur" type="number" value="43" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
-                </div>
-                <div class="param-group" title="Phase offset for stream 1's sine wave.">
-                    <label for="qs_streamOffset1">streamOffset1</label>
-                    <input id="qs_streamOffset1" type="number" value="10" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
-                </div>
-                <div class="param-group" title="Phase offset for stream 2's sine wave.">
-                    <label for="qs_streamOffset2">streamOffset2</label>
-                    <input id="qs_streamOffset2" type="number" value="46" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
-                </div>
-                <div class="param-group" title="Seed offset for stream 1's quantization selection.">
+                <div class="param-group" title="Offset for Stream 1 quantization re-seed cycle.">
                     <label for="qs_quantOffset1">quantOffset1</label>
-                    <input id="qs_quantOffset1" type="number" value="10" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                    <input id="qs_quantOffset1" type="number" value="0" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
                 </div>
-                <div class="param-group" title="Seed offset for stream 2's quantization selection.">
+                <div class="param-group" title="Offset for Stream 2 quantization re-seed cycle.">
                     <label for="qs_quantOffset2">quantOffset2</label>
-                    <input id="qs_quantOffset2" type="number" value="81" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                    <input id="qs_quantOffset2" type="number" value="0" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
                 </div>
-                <div class="param-group" title="If checked, runs the final quantized value through one last randomization.">
+                <div class="param-group" title="Duration between stream switches.">
+                    <label for="qs_streamSwitchDur">streamSwitchDur</label>
+                    <div class="flex items-center space-x-2">
+                        <input id="qs_streamSwitchDur" type="range" min="10" max="500" value="100" class="w-full">
+                        <span id="qs_streamSwitchDurValue" class="text-sm text-white w-10 text-right">100</span>
+                    </div>
+                </div>
+                <div class="param-group" title="Interval between quantization level changes for Stream 1.">
+                    <label for="qs_stream1QuantDur">stream1QuantDur</label>
+                    <div class="flex items-center space-x-2">
+                        <input id="qs_stream1QuantDur" type="range" min="5" max="200" value="20" class="w-full">
+                        <span id="qs_stream1QuantDurValue" class="text-sm text-white w-10 text-right">20</span>
+                    </div>
+                </div>
+                <div class="param-group" title="Interval between quantization level changes for Stream 2.">
+                    <label for="qs_stream2QuantDur">stream2QuantDur</label>
+                    <div class="flex items-center space-x-2">
+                        <input id="qs_stream2QuantDur" type="range" min="5" max="200" value="50" class="w-full">
+                        <span id="qs_stream2QuantDurValue" class="text-sm text-white w-10 text-right">50</span>
+                    </div>
+                </div>
+                <div class="param-group" title="Hash the output to produce random values instead of raw steps.">
                     <label for="qs_finalRandSwitch">finalRandSwitch</label>
                     <input id="qs_finalRandSwitch" type="checkbox" checked class="w-6 h-6 bg-gray-700 text-blue-500 border-gray-600 rounded-md">
                 </div>
             </div>
 
             <!-- BD Panel -->
-            <div id="panel-BD" class="param-grid" style="display: none;">
+            <div id="panel-BD" class="param-grid hidden">
                 <div class="param-group" title="The Level of Detail (LOD). 0 = Value only, 1 = Value + Change Detection, 2 = Value + Progress + Boundary Search.">
                     <label for="bd_lod">Level of Detail (LOD)</label>
                     <div class="flex items-center space-x-2">
@@ -349,52 +382,64 @@
                         <span id="bd_lodValue" class="text-sm text-white font-mono w-6 text-right">0</span>
                     </div>
                 </div>
-                <div class="param-group" title="The size of the macro-rhythm in frames. Defines the 'master loop' size.">
+                <div class="param-group" title="Size of the bitstream block.">
                     <label for="bd_blockSize">blockSize</label>
-                    <input id="bd_blockSize" type="number" value="64" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                    <div class="flex items-center space-x-2">
+                        <input id="bd_blockSize" type="range" min="8" max="256" value="64" step="8" class="w-full">
+                        <span id="bd_blockSizeValue" class="text-sm text-white w-10 text-right">64</span>
+                    </div>
                 </div>
-                <div class="param-group" title="The number of parallel bitstreams to generate and combine.">
+                <div class="param-group" title="Number of parallel bitstreams to generate and combine.">
                     <label for="bd_streamsNumber">streamsNumber</label>
-                    <input id="bd_streamsNumber" type="number" value="3" min="1" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                    <div class="flex items-center space-x-2">
+                        <input id="bd_streamsNumber" type="range" min="1" max="16" value="4" class="w-full">
+                        <span id="bd_streamsNumberValue" class="text-sm text-white w-10 text-right">4</span>
+                    </div>
                 </div>
-                <div class="param-group" title="The frame offset between each parallel stream's seed.">
+                <div class="param-group" title="Offset multiplier between consecutive stream seeds.">
                     <label for="bd_streamsOffset">streamsOffset</label>
-                    <input id="bd_streamsOffset" type="number" value="11" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                    <input id="bd_streamsOffset" type="number" value="123" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
                 </div>
-                <div class="param-group" title="An additional seed offset for the final value calculation.">
-                    <label for="bd_valueSeedOffset">valueSeedOffset</label>
-                    <input id="bd_valueSeedOffset" type="number" value="78901" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
-                </div>
-                <div class="param-group" title="The unary (intra-stream) operation applied to each bitstream.">
+                <div class="param-group" title="Operation applied to individual streams before combination.">
                     <label for="bd_intraOp">intraOp</label>
                     <select id="bd_intraOp" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
                         <option value="none">none</option>
                         <option value="not">not</option>
                         <option value="lshift">lshift</option>
                         <option value="rshift">rshift</option>
-                        <option value="rotl">rotl</option>
+                        <option value="rotl" selected>rotl</option>
                         <option value="rotr">rotr</option>
                         <option value="lshift_dynamic">lshift_dynamic</option>
                         <option value="rshift_dynamic">rshift_dynamic</option>
-                        <option value="rotl_dynamic" selected>rotl_dynamic</option>
+                        <option value="rotl_dynamic">rotl_dynamic</option>
                         <option value="rotr_dynamic">rotr_dynamic</option>
                     </select>
                 </div>
-                <div class="param-group" title="The binary (inter-stream) operation to combine multiple transformed streams.">
+                <div class="param-group" title="Number of bits used for dynamic shift mask.">
+                    <label for="bd_dynamicShiftBits">dynamicShiftBits</label>
+                    <div class="flex items-center space-x-2">
+                        <input id="bd_dynamicShiftBits" type="range" min="1" max="6" value="3" class="w-full">
+                        <span id="bd_dynamicShiftBitsValue" class="text-sm text-white w-10 text-right">3</span>
+                    </div>
+                </div>
+                <div class="param-group" title="Static shift amount for static shift/rotate operations.">
+                    <label for="bd_staticShiftAmount">staticShiftAmount</label>
+                    <div class="flex items-center space-x-2">
+                        <input id="bd_staticShiftAmount" type="range" min="0" max="63" value="1" class="w-full">
+                        <span id="bd_staticShiftAmountValue" class="text-sm text-white w-10 text-right">1</span>
+                    </div>
+                </div>
+                <div class="param-group" title="Operation used to combine all streams together.">
                     <label for="bd_interOp">interOp</label>
                     <select id="bd_interOp" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
-                        <option value="xor">xor</option>
+                        <option value="xor" selected>xor</option>
                         <option value="or">or</option>
-                        <option value="and" selected>and</option>
+                        <option value="and">and</option>
                     </select>
                 </div>
-                <div class="param-group" title="For static ops (lshift, rshift, etc.), the fixed number of bits to shift.">
-                    <label for="bd_staticShiftAmount">staticShiftAmount</label>
-                    <input id="bd_staticShiftAmount" type="number" value="1" min="0" max="63" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
-                </div>
-                <div class="param-group" title="For dynamic ops, the number of controller bits to read (1-6) to determine the shift amount.">
-                    <label for="bd_dynamicShiftBits">dynamicShiftBits</label>
-                    <input id="bd_dynamicShiftBits" type="number" value="6" min="1" max="6" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
+                <div class="param-group" title="Offset added to final hash seed.">
+                    <label for="bd_valueSeedOffset">valueSeedOffset</label>
+                    <input id="bd_valueSeedOffset" type="number" value="0" class="w-full bg-gray-700 text-white border-gray-600 rounded-md p-2 text-sm">
                 </div>
             </div>
 
@@ -918,65 +963,66 @@
                 // --- SM Params ---
                 globalParams.sm = {
                     lod: parseIntInput('sm_lod', 0),
-                    minHold: parseBigIntInput('sm_minHold', 5n),
-                    maxHold: parseBigIntInput('sm_maxHold', 60n),
-                    reseedInterval: parseBigIntInput('sm_reseed', 120n),
-                    seedInner: parseBigIntInput('sm_seedInner', 456n),
-                    seedOuter: parseBigIntInput('sm_seedOuter', 123n),
+                    holdMin: parseBigIntInput('sm_holdMin', 4n),
+                    holdMax: parseBigIntInput('sm_holdMax', 60n),
+                    period: parseBigIntInput('sm_period', 108n),
+                    periodOffset: parseBigIntInput('sm_periodOffset', 456n),
+                    holdOffset: parseBigIntInput('sm_holdOffset', 123n),
+                    valueSeedOffset: parseBigIntInput('sm_valueSeedOffset', 0n),
                     finalRandSwitch: document.getElementById('sm_finalRandSwitch').checked ? 1 : 0,
                 };
-                if (globalParams.sm.minHold > globalParams.sm.maxHold) {
-                    globalParams.sm.minHold = globalParams.sm.maxHold;
-                    document.getElementById('sm_minHold').value = globalParams.sm.minHold.toString();
-                    document.getElementById('sm_minHoldValue').textContent = globalParams.sm.minHold.toString();
+                if (globalParams.sm.holdMin > globalParams.sm.holdMax) {
+                    globalParams.sm.holdMin = globalParams.sm.holdMax;
+                    document.getElementById('sm_holdMin').value = globalParams.sm.holdMin.toString();
+                    document.getElementById('sm_holdMinValue').textContent = globalParams.sm.holdMin.toString();
                 }
 
                 // --- TM Params ---
                 globalParams.tm = {
                     lod: parseIntInput('tm_lod', 0),
-                    periodA: parseBigIntInput('tm_periodA', 8n),
-                    periodB: parseBigIntInput('tm_periodB', 5n),
-                    periodSwitch: parseBigIntInput('tm_periodSwitch', 6n),
-                    seedInner: parseBigIntInput('tm_seedInner', 15n),
-                    seedOuter: parseBigIntInput('tm_seedOuter', 0n),
+                    periodA: parseBigIntInput('tm_periodA', 10n),
+                    periodB: parseBigIntInput('tm_periodB', 30n),
+                    periodSwitch: parseBigIntInput('tm_periodSwitch', 100n),
+                    periodSwitchOffset: parseBigIntInput('tm_periodSwitchOffset', 0n),
+                    periodAOffset: parseBigIntInput('tm_periodAOffset', 0n),
+                    periodBOffset: parseBigIntInput('tm_periodBOffset', 0n),
+                    valueSeedOffset: parseBigIntInput('tm_valueSeedOffset', 0n),
                     finalRandSwitch: document.getElementById('tm_finalRandSwitch').checked ? 1 : 0,
                 };
-                
+
                 // --- QS Params ---
                 globalParams.qs = {
                     lod: parseIntInput('qs_lod', 0),
-                    baseWaveFreq: parseFloatInput('qs_baseWaveFreq', 0.012),
-                    stream2FreqMult: parseFloatInput('qs_stream2FreqMult', 3.1),
-                    quantLevelsMinMax: [
-                        parseIntInput('qs_quantMin', 4),
-                        parseIntInput('qs_quantMax', 12)
-                    ],
-                    streamsOffset: [
-                        parseIntInput('qs_streamOffset1', 0),
-                        parseIntInput('qs_streamOffset2', 76)
-                    ],
-                    quantOffsets: [
-                        parseIntInput('qs_quantOffset1', 10),
-                        parseIntInput('qs_quantOffset2', 81)
-                    ],
-                    streamSwitchDur: parseBigIntInput('qs_streamSwitchDur', 8n),
-                    stream1QuantDur: parseBigIntInput('qs_stream1QuantDur', 10n),
-                    stream2QuantDur: parseBigIntInput('qs_stream2QuantDur', 13n),
+                    baseWaveFreq: parseFloatInput('qs_baseWaveFreq', 0.01),
+                    stream2FreqMult: parseFloatInput('qs_stream2FreqMult', 3.7),
+                    quantLevelsMin: parseBigIntInput('qs_quantLevelsMin', 2n),
+                    quantLevelsMax: parseBigIntInput('qs_quantLevelsMax', 8n),
+                    stream1Offset: parseBigIntInput('qs_stream1Offset', 0n),
+                    stream2Offset: parseBigIntInput('qs_stream2Offset', 0n),
+                    quantOffset1: parseBigIntInput('qs_quantOffset1', 0n),
+                    quantOffset2: parseBigIntInput('qs_quantOffset2', 0n),
+                    streamSwitchDur: parseBigIntInput('qs_streamSwitchDur', 100n),
+                    stream1QuantDur: parseBigIntInput('qs_stream1QuantDur', 20n),
+                    stream2QuantDur: parseBigIntInput('qs_stream2QuantDur', 50n),
                     finalRandSwitch: document.getElementById('qs_finalRandSwitch').checked ? 1 : 0,
-                    sine_lod_level: 0 // Use Math.sin()
                 };
+                if (globalParams.qs.quantLevelsMin > globalParams.qs.quantLevelsMax) {
+                    globalParams.qs.quantLevelsMin = globalParams.qs.quantLevelsMax;
+                    document.getElementById('qs_quantLevelsMin').value = globalParams.qs.quantLevelsMin.toString();
+                    document.getElementById('qs_quantLevelsMinValue').textContent = globalParams.qs.quantLevelsMin.toString();
+                }
 
                 // --- BD Params ---
                 globalParams.bd = {
                     lod: parseIntInput('bd_lod', 0),
                     blockSize: parseBigIntInput('bd_blockSize', 64n),
-                    streamsNumber: parseIntInput('bd_streamsNumber', 3),
-                    streamsOffset: parseBigIntInput('bd_streamsOffset', 10n),
+                    streamsNumber: parseIntInput('bd_streamsNumber', 4),
+                    streamsOffset: parseBigIntInput('bd_streamsOffset', 123n),
                     intraOp: document.getElementById('bd_intraOp').value,
-                    dynamicShiftBits: parseIntInput('bd_dynamicShiftBits', 6),
-                    staticShiftAmount: parseIntInput('bd_staticShiftAmount', 1),
+                    dynamicShiftBits: parseIntInput('bd_dynamicShiftBits', 3),
+                    staticShiftAmount: parseBigIntInput('bd_staticShiftAmount', 1n),
                     interOp: document.getElementById('bd_interOp').value,
-                    valueSeedOffset: parseBigIntInput('bd_valueSeedOffset', 78901n),
+                    valueSeedOffset: parseBigIntInput('bd_valueSeedOffset', 0n),
                 };
 
                 // --- Stateful Legacy Paradigm A Params ---
@@ -1082,17 +1128,23 @@ allTabs.forEach(tab => {
             });
 
             resetButton.addEventListener('click', () => {
-                const newInner = Math.floor(Math.random() * 10000);
-                const newOuter = Math.floor(Math.random() * 10000);
-                document.getElementById('sm_seedInner').value = newInner;
-                document.getElementById('sm_seedOuter').value = newOuter;
-                document.getElementById('tm_seedInner').value = newInner;
-                document.getElementById('tm_seedOuter').value = newOuter;
-                document.getElementById('qs_streamOffset1').value = Math.floor(Math.random() * 100);
+                document.getElementById('sm_periodOffset').value = Math.floor(Math.random() * 10000);
+                document.getElementById('sm_holdOffset').value = Math.floor(Math.random() * 10000);
+                document.getElementById('sm_valueSeedOffset').value = 0;
+
+                document.getElementById('tm_periodSwitchOffset').value = Math.floor(Math.random() * 10000);
+                document.getElementById('tm_periodAOffset').value = Math.floor(Math.random() * 10000);
+                document.getElementById('tm_periodBOffset').value = Math.floor(Math.random() * 10000);
+                document.getElementById('tm_valueSeedOffset').value = 0;
+
+                document.getElementById('qs_stream1Offset').value = Math.floor(Math.random() * 100);
+                document.getElementById('qs_stream2Offset').value = Math.floor(Math.random() * 100);
                 document.getElementById('qs_quantOffset1').value = Math.floor(Math.random() * 100);
+                document.getElementById('qs_quantOffset2').value = Math.floor(Math.random() * 100);
+
                 document.getElementById('bd_streamsOffset').value = Math.floor(Math.random() * 100);
                 document.getElementById('bd_valueSeedOffset').value = Math.floor(Math.random() * 10000);
-                
+
                 // Reset LODs to 0
                 ['sm_lod', 'tm_lod', 'qs_lod', 'bd_lod'].forEach(id => {
                     const el = document.getElementById(id);
@@ -1494,16 +1546,33 @@ allTabs.forEach(tab => {
             
             // --- Algorithm 1: FPS-R: SM (Stacked Modulo) ---
             function fpsr_sm_base_js(frame, params) {
-                let { minHold, maxHold, reseedInterval, seedInner, seedOuter, finalRandSwitch } = params;
-                frame = BigInt(frame); // Ensure frame is BigInt for base logic
-                if (reseedInterval < 1n) reseedInterval = 1n;
-                const reseed_anchor = (seedInner + frame) - i64_floor_mod(seedInner + frame, reseedInterval);
-                const rand_for_duration = portable_rand_u64(reseed_anchor);
-                let holdDuration = minHold + BigInt(Math.floor(rand_for_duration * Number(maxHold - minHold)));
+                let {
+                    holdMin = params.minHold ?? 4n,
+                    holdMax = params.maxHold ?? 60n,
+                    period = params.reseedInterval ?? 108n,
+                    periodOffset = params.seedInner ?? 456n,
+                    holdOffset = params.seedOuter ?? 123n,
+                    valueSeedOffset = 0n,
+                    finalRandSwitch = 1
+                } = params;
+
+                frame = BigInt(frame);
+                holdMin = BigInt(holdMin);
+                holdMax = BigInt(holdMax);
+                period = BigInt(period);
+                periodOffset = BigInt(periodOffset);
+                holdOffset = BigInt(holdOffset);
+                valueSeedOffset = BigInt(valueSeedOffset);
+
+                if (period < 1n) period = 1n;
+                const sample_anchor = (periodOffset + frame) - i64_floor_mod(frame, period);
+                const rand_for_duration = portable_rand_u64(BigInt.asUintN(64, sample_anchor));
+                let holdDuration = holdMin + BigInt(Math.floor(rand_for_duration * Number(holdMax - holdMin)));
                 if (holdDuration < 1n) holdDuration = 1n;
-                const held_integer_state = i64_align_down((seedOuter + frame), holdDuration);
+                const held_integer_state = i64_align_down(holdOffset + frame, holdDuration);
+
                 if (finalRandSwitch) {
-                    const seed = BigInt.asUintN(64, held_integer_state);
+                    const seed = BigInt.asUintN(64, held_integer_state + valueSeedOffset);
                     return portable_rand_u64(seed);
                 } else {
                     return Number(held_integer_state);
@@ -1512,80 +1581,130 @@ allTabs.forEach(tab => {
             
             // --- Algorithm 2: FPS-R: TM (Toggle Modulo) ---
             function fpsr_tm_base_js(frame, params) {
-                let { periodA, periodB, periodSwitch, seedInner, seedOuter, finalRandSwitch } = params;
+                let {
+                    periodA = 10n,
+                    periodB = 30n,
+                    periodSwitch = 100n,
+                    periodSwitchOffset = params.seedInner ?? 0n,
+                    periodAOffset = params.seedOuter ?? 0n,
+                    periodBOffset = params.seedOuter ?? 0n,
+                    valueSeedOffset = 0n,
+                    finalRandSwitch = 1
+                } = params;
+
                 frame = BigInt(frame);
+                periodA = BigInt(periodA);
+                periodB = BigInt(periodB);
+                periodSwitch = BigInt(periodSwitch);
+                periodSwitchOffset = BigInt(periodSwitchOffset);
+                periodAOffset = BigInt(periodAOffset);
+                periodBOffset = BigInt(periodBOffset);
+                valueSeedOffset = BigInt(valueSeedOffset);
+
                 if (periodSwitch < 1n) periodSwitch = 1n;
-                const inner_clock_frame = seedInner + frame;
-                const r = i64_floor_mod(inner_clock_frame, periodSwitch);
-                let holdDuration = (2n * r < periodSwitch) ? periodA : periodB;
+                const switch_frame = periodSwitchOffset + frame;
+                const r = i64_floor_mod(switch_frame, periodSwitch);
+
+                const is_period_a = (2n * r < periodSwitch);
+                let holdDuration = is_period_a ? periodA : periodB;
+                let holdOffset = is_period_a ? periodAOffset : periodBOffset;
                 if (holdDuration < 1n) holdDuration = 1n;
-                const outer_clock_frame = seedOuter + frame;
+
+                const outer_clock_frame = holdOffset + frame;
                 const held_integer_state = i64_align_down(outer_clock_frame, holdDuration);
+
                 if (finalRandSwitch) {
-                    const seed = BigInt.asUintN(64, held_integer_state);
+                    const seed = BigInt.asUintN(64, held_integer_state + valueSeedOffset);
                     return portable_rand_u64(seed);
                 } else {
                     return Number(held_integer_state);
                 }
             }
             
-            // --- Algorithm 3: FPS-R: QS (Quantized Sine) ---
+            // --- Algorithm 3: FPS-R: QS (Quantized Switching) ---
             function fpsr_qs_base_js(frame, params, wavetable = FPSR_DEFAULT_SINE_WAVETABLE) {
                 frame = BigInt(frame);
                 let {
-                    baseWaveFreq, stream2FreqMult, quantLevelsMinMax, streamsOffset,
-                    quantOffsets, streamSwitchDur, stream1QuantDur, stream2QuantDur,
-                    finalRandSwitch
+                    baseWaveFreq = 0.01,
+                    stream2FreqMult = 3.7,
+                    quantLevelsMin = (params.quantLevelsMinMax ? params.quantLevelsMinMax[0] : 2n),
+                    quantLevelsMax = (params.quantLevelsMinMax ? params.quantLevelsMinMax[1] : 8n),
+                    stream1Offset = (params.streamsOffset ? params.streamsOffset[0] : (params.streamOffset1 ?? 0n)),
+                    stream2Offset = (params.streamsOffset ? params.streamsOffset[1] : (params.streamOffset2 ?? 0n)),
+                    quantOffset1 = (params.quantOffsets ? params.quantOffsets[0] : 0n),
+                    quantOffset2 = (params.quantOffsets ? params.quantOffsets[1] : 0n),
+                    streamSwitchDur = 100n,
+                    stream1QuantDur = 20n,
+                    stream2QuantDur = 50n,
+                    finalRandSwitch = 1
                 } = params;
-                
+
+                baseWaveFreq = Number(baseWaveFreq);
+                stream2FreqMult = Number(stream2FreqMult);
+                quantLevelsMin = BigInt(quantLevelsMin);
+                quantLevelsMax = BigInt(quantLevelsMax);
+                stream1Offset = BigInt(stream1Offset);
+                stream2Offset = BigInt(stream2Offset);
+                quantOffset1 = BigInt(quantOffset1);
+                quantOffset2 = BigInt(quantOffset2);
+                streamSwitchDur = BigInt(streamSwitchDur);
+                stream1QuantDur = BigInt(stream1QuantDur);
+                stream2QuantDur = BigInt(stream2QuantDur);
+
+                if (baseWaveFreq === 0) baseWaveFreq = 0.01;
                 if (streamSwitchDur < 1n) streamSwitchDur = 1n;
-                if (stream1QuantDur < 1n) stream1QuantDur = 1n;
-                if (stream2QuantDur < 1n) stream2QuantDur = 1n;
-                
-                const quant_min = BigInt(quantLevelsMinMax[0]);
-                const quant_max = BigInt(quantLevelsMinMax[1]);
-                const quant_range = quant_max - quant_min + 1n;
-
-                const s1_quant_seed_aligned = i64_align_down(BigInt(quantOffsets[0]) + frame, stream1QuantDur);
-                const s1_rand_for_quant = portable_rand_u64(s1_quant_seed_aligned);
-                let s1_quant_level = quant_min + BigInt(Math.floor(s1_rand_for_quant * Number(quant_range)));
-
-                const s2_quant_seed_aligned = i64_align_down(BigInt(quantOffsets[1]) + frame, stream2QuantDur);
-                const s2_rand_for_quant = portable_rand_u64(s2_quant_seed_aligned);
-                let s2_quant_level = quant_min + BigInt(Math.floor(s2_rand_for_quant * Number(quant_range)));
-
-                if (s1_quant_level < 1n) s1_quant_level = 1n;
-                if (s2_quant_level < 1n) s2_quant_level = 1n;
-
-                // Phase expressed in cycles [0.0, 1.0)
-                const phase1 = (Number(streamsOffset[0]) + Number(frame)) * baseWaveFreq;
-                const phase2 = (Number(streamsOffset[1]) + Number(frame)) * baseWaveFreq * stream2FreqMult;
-
-                // Values sampled from the unipolar wavetable [0.0, 1.0]
-                const stream1_raw_sine = fpsr_sample_wavetable(phase1, wavetable);
-                const stream2_raw_sine = fpsr_sample_wavetable(phase2, wavetable);
-                
-                const stream1_val = Math.floor(stream1_raw_sine * Number(s1_quant_level)) / Number(s1_quant_level);
-                const stream2_val = Math.floor(stream2_raw_sine * Number(s2_quant_level)) / Number(s2_quant_level);
 
                 const r = i64_floor_mod(frame, streamSwitchDur);
-                const selected_stream_idx = (2n * r < streamSwitchDur) ? 0 : 1;
-                const active_stream_val = (selected_stream_idx === 0) ? stream1_val : stream2_val;
+                const is_stream1 = (2n * r < streamSwitchDur);
+                const selected_stream_idx = is_stream1 ? 0 : 1;
+
+                let quant_range = quantLevelsMax - quantLevelsMin + 1n;
+                if (quant_range < 1n) quant_range = 1n;
+
+                let randStreams = [0.0, 0.0];
+                let active_stream_val = 0.0;
+
+                if (is_stream1) {
+                    if (stream1QuantDur < 1n) stream1QuantDur = 1n;
+                    const s1_quant_seed_aligned = i64_align_down(quantOffset1 + frame, stream1QuantDur);
+                    const s1_rand_for_quant = portable_rand_u64(s1_quant_seed_aligned);
+                    let s1_quant_level = quantLevelsMin + BigInt(Math.floor(s1_rand_for_quant * Number(quant_range)));
+                    if (s1_quant_level < 1n) s1_quant_level = 1n;
+
+                    const phase1 = (Number(stream1Offset) + Number(frame)) * baseWaveFreq;
+                    const stream1_raw_sine = fpsr_sample_wavetable(phase1, wavetable);
+                    const stream1_val = Math.floor(stream1_raw_sine * Number(s1_quant_level)) / Number(s1_quant_level);
+                    randStreams[0] = stream1_val;
+                    active_stream_val = stream1_val;
+                } else {
+                    if (stream2QuantDur < 1n) stream2QuantDur = 1n;
+                    const s2_quant_seed_aligned = i64_align_down(quantOffset2 + frame, stream2QuantDur);
+                    const s2_rand_for_quant = portable_rand_u64(s2_quant_seed_aligned);
+                    let s2_quant_level = quantLevelsMin + BigInt(Math.floor(s2_rand_for_quant * Number(quant_range)));
+                    if (s2_quant_level < 1n) s2_quant_level = 1n;
+
+                    if (stream2FreqMult <= 0) stream2FreqMult = 3.7;
+                    const phase2 = (Number(stream2Offset) + Number(frame)) * baseWaveFreq * stream2FreqMult;
+                    const stream2_raw_sine = fpsr_sample_wavetable(phase2, wavetable);
+                    const stream2_val = Math.floor(stream2_raw_sine * Number(s2_quant_level)) / Number(s2_quant_level);
+                    randStreams[1] = stream2_val;
+                    active_stream_val = stream2_val;
+                }
 
                 let randVal = active_stream_val;
-                if (finalRandSwitch === 1) {
+                if (finalRandSwitch === 1 || finalRandSwitch === true) {
                     const hashed_int = BigInt(Math.floor(active_stream_val * 1000000.0));
                     randVal = portable_rand_u64(hashed_int);
                 }
 
                 return {
                     randVal: randVal,
-                    randStreams: [stream1_val, stream2_val],
+                    randStreams: randStreams,
                     selected_stream_idx: selected_stream_idx
                 };
             }
             
-            // --- Algorithm 4: FPS-R: BD (Bitstream Distortion) ---
+            // --- Algorithm 4: FPS-R: BD (Bitwise Decode) ---
             function u64_circular_left_shift(value, shift) {
                 const s = BigInt(shift) % CHUNK_BITS;
                 if (s === 0n) return value;
@@ -1609,14 +1728,29 @@ allTabs.forEach(tab => {
             function fpsr_bd_base_js(frame, params) {
                 frame = BigInt(frame);
                 let {
-                    blockSize, streamsNumber, streamsOffset, intraOp,
-                    dynamicShiftBits, staticShiftAmount, interOp, valueSeedOffset
+                    blockSize = 64n,
+                    streamsNumber = 4,
+                    streamsOffset = 123n,
+                    intraOp = "rotl",
+                    dynamicShiftBits = 3,
+                    staticShiftAmount = 1n,
+                    interOp = "xor",
+                    valueSeedOffset = 0n
                 } = params;
+
+                blockSize = BigInt(blockSize);
+                streamsNumber = Number(streamsNumber);
+                streamsOffset = BigInt(streamsOffset);
+                intraOp = String(intraOp);
+                dynamicShiftBits = Number(dynamicShiftBits);
+                staticShiftAmount = BigInt(staticShiftAmount);
+                interOp = String(interOp);
+                valueSeedOffset = BigInt(valueSeedOffset);
 
                 if (blockSize <= 0n) blockSize = 1n;
                 if (streamsNumber < 1) streamsNumber = 1;
 
-                const sanitized_static_shift = BigInt(staticShiftAmount) & (CHUNK_BITS - 1n);
+                const sanitized_static_shift = staticShiftAmount & (CHUNK_BITS - 1n);
                 
                 const outer_anchor = i64_align_down(frame, blockSize);
                 const num_chunks = (blockSize + (CHUNK_BITS - 1n)) / CHUNK_BITS;
@@ -1708,7 +1842,7 @@ allTabs.forEach(tab => {
                     }
                 }
                 
-                const final_seed = outer_anchor + last_flip_pos + valueSeedOffset;
+                const final_seed = BigInt.asUintN(64, outer_anchor + last_flip_pos + valueSeedOffset);
                 return portable_rand_u64(final_seed);
             }
 
@@ -1834,7 +1968,7 @@ allTabs.forEach(tab => {
                     } else {
                         // MODE 2: "Telescopic Extension" (Generative Phrase)
                         const local_progress = segLen > 0n ? (gap % segLen) : 0n;
-                        const gap_params = { ...params, seedInner: splitmix64(master_frame + seg_idx) };
+                        const gap_params = { ...params, periodOffset: splitmix64(master_frame + seg_idx) };
                         return fpsr_sm_base_js(local_progress, gap_params);
                     }
                 };
@@ -1859,7 +1993,7 @@ allTabs.forEach(tab => {
                     } else {
                         // MODE 2: "Telescopic Extension" (Generative Phrase)
                         const local_progress = segLen > 0n ? (gap % segLen) : 0n;
-                        const gap_params = { ...params, seedInner: splitmix64(master_frame + seg_idx) };
+                        const gap_params = { ...params, periodSwitchOffset: splitmix64(master_frame + seg_idx) };
                         return fpsr_tm_base_js(local_progress, gap_params);
                     }
                 };
@@ -1885,14 +2019,15 @@ allTabs.forEach(tab => {
                         // MODE 2: "Telescopic Extension" (Generative Phrase)
                         const local_progress = segLen > 0n ? (gap % segLen) : 0n;
                         const gap_seed = splitmix64(master_frame + seg_idx);
-                        const seedPart1 = Number(BigInt.asIntN(32, gap_seed & 0xFFFFFFFFn));
-                        const seedPart2 = Number(BigInt.asIntN(32, (gap_seed >> 32n) & 0xFFFFFFFFn));
+                        const seedPart1 = BigInt(BigInt.asIntN(32, gap_seed & 0xFFFFFFFFn));
+                        const seedPart2 = BigInt(BigInt.asIntN(32, (gap_seed >> 32n) & 0xFFFFFFFFn));
+                        const qOff1 = BigInt(params.quantOffset1 ?? (params.quantOffsets ? params.quantOffsets[0] : 0n));
+                        const qOff2 = BigInt(params.quantOffset2 ?? (params.quantOffsets ? params.quantOffsets[1] : 0n));
                         const gap_params = {
                             ...params,
-                            quantOffsets: [
-                                params.quantOffsets[0] + seedPart1,
-                                params.quantOffsets[1] + seedPart2
-                            ]
+                            quantOffset1: qOff1 + seedPart1,
+                            quantOffset2: qOff2 + seedPart2,
+                            quantOffsets: [qOff1 + seedPart1, qOff2 + seedPart2]
                         };
                         return fpsr_qs_base_js(local_progress, gap_params);
                     }
@@ -2453,11 +2588,12 @@ allTabs.forEach(tab => {
                     case 'SM':
                         return {
                             lod: globalParams.sm.lod,
-                            minHold: Number(globalParams.sm.minHold),
-                            maxHold: Number(globalParams.sm.maxHold),
-                            reseedInterval: Number(globalParams.sm.reseedInterval),
-                            seedInner: Number(globalParams.sm.seedInner),
-                            seedOuter: Number(globalParams.sm.seedOuter),
+                            holdMin: Number(globalParams.sm.holdMin),
+                            holdMax: Number(globalParams.sm.holdMax),
+                            period: Number(globalParams.sm.period),
+                            periodOffset: Number(globalParams.sm.periodOffset),
+                            holdOffset: Number(globalParams.sm.holdOffset),
+                            valueSeedOffset: Number(globalParams.sm.valueSeedOffset),
                             finalRandSwitch: globalParams.sm.finalRandSwitch
                         };
                     case 'TM':
@@ -2466,8 +2602,10 @@ allTabs.forEach(tab => {
                             periodA: Number(globalParams.tm.periodA),
                             periodB: Number(globalParams.tm.periodB),
                             periodSwitch: Number(globalParams.tm.periodSwitch),
-                            seedInner: Number(globalParams.tm.seedInner),
-                            seedOuter: Number(globalParams.tm.seedOuter),
+                            periodSwitchOffset: Number(globalParams.tm.periodSwitchOffset),
+                            periodAOffset: Number(globalParams.tm.periodAOffset),
+                            periodBOffset: Number(globalParams.tm.periodBOffset),
+                            valueSeedOffset: Number(globalParams.tm.valueSeedOffset),
                             finalRandSwitch: globalParams.tm.finalRandSwitch
                         };
                     case 'QS':
@@ -2475,9 +2613,12 @@ allTabs.forEach(tab => {
                             lod: globalParams.qs.lod,
                             baseWaveFreq: globalParams.qs.baseWaveFreq,
                             stream2FreqMult: globalParams.qs.stream2FreqMult,
-                            quantLevelsMinMax: [...globalParams.qs.quantLevelsMinMax],
-                            streamsOffset: [...globalParams.qs.streamsOffset],
-                            quantOffsets: [...globalParams.qs.quantOffsets],
+                            quantLevelsMin: Number(globalParams.qs.quantLevelsMin),
+                            quantLevelsMax: Number(globalParams.qs.quantLevelsMax),
+                            stream1Offset: Number(globalParams.qs.stream1Offset),
+                            stream2Offset: Number(globalParams.qs.stream2Offset),
+                            quantOffset1: Number(globalParams.qs.quantOffset1),
+                            quantOffset2: Number(globalParams.qs.quantOffset2),
                             streamSwitchDur: Number(globalParams.qs.streamSwitchDur),
                             stream1QuantDur: Number(globalParams.qs.stream1QuantDur),
                             stream2QuantDur: Number(globalParams.qs.stream2QuantDur),
@@ -2491,7 +2632,7 @@ allTabs.forEach(tab => {
                             streamsOffset: Number(globalParams.bd.streamsOffset),
                             intraOp: globalParams.bd.intraOp,
                             dynamicShiftBits: globalParams.bd.dynamicShiftBits,
-                            staticShiftAmount: globalParams.bd.staticShiftAmount,
+                            staticShiftAmount: Number(globalParams.bd.staticShiftAmount),
                             interOp: globalParams.bd.interOp,
                             valueSeedOffset: Number(globalParams.bd.valueSeedOffset)
                         };
@@ -2570,11 +2711,17 @@ allTabs.forEach(tab => {
                 switch (engineId) {
                     case 'SM':
                         if (p.lod !== undefined) document.getElementById('sm_lod').value = p.lod;
-                        if (p.minHold !== undefined) document.getElementById('sm_minHold').value = p.minHold;
-                        if (p.maxHold !== undefined) document.getElementById('sm_maxHold').value = p.maxHold;
-                        if (p.reseedInterval !== undefined) document.getElementById('sm_reseed').value = p.reseedInterval;
-                        if (p.seedInner !== undefined) document.getElementById('sm_seedInner').value = p.seedInner;
-                        if (p.seedOuter !== undefined) document.getElementById('sm_seedOuter').value = p.seedOuter;
+                        const hMin = p.holdMin ?? p.minHold;
+                        if (hMin !== undefined) document.getElementById('sm_holdMin').value = hMin;
+                        const hMax = p.holdMax ?? p.maxHold;
+                        if (hMax !== undefined) document.getElementById('sm_holdMax').value = hMax;
+                        const prd = p.period ?? p.reseedInterval;
+                        if (prd !== undefined) document.getElementById('sm_period').value = prd;
+                        const pOff = p.periodOffset ?? p.seedInner;
+                        if (pOff !== undefined) document.getElementById('sm_periodOffset').value = pOff;
+                        const hOff = p.holdOffset ?? p.seedOuter;
+                        if (hOff !== undefined) document.getElementById('sm_holdOffset').value = hOff;
+                        if (p.valueSeedOffset !== undefined) document.getElementById('sm_valueSeedOffset').value = p.valueSeedOffset;
                         if (p.finalRandSwitch !== undefined) document.getElementById('sm_finalRandSwitch').checked = !!p.finalRandSwitch;
                         break;
                     case 'TM':
@@ -2582,26 +2729,31 @@ allTabs.forEach(tab => {
                         if (p.periodA !== undefined) document.getElementById('tm_periodA').value = p.periodA;
                         if (p.periodB !== undefined) document.getElementById('tm_periodB').value = p.periodB;
                         if (p.periodSwitch !== undefined) document.getElementById('tm_periodSwitch').value = p.periodSwitch;
-                        if (p.seedInner !== undefined) document.getElementById('tm_seedInner').value = p.seedInner;
-                        if (p.seedOuter !== undefined) document.getElementById('tm_seedOuter').value = p.seedOuter;
+                        const sOff = p.periodSwitchOffset ?? p.seedInner;
+                        if (sOff !== undefined) document.getElementById('tm_periodSwitchOffset').value = sOff;
+                        const aOff = p.periodAOffset ?? p.seedOuter;
+                        if (aOff !== undefined) document.getElementById('tm_periodAOffset').value = aOff;
+                        const bOff = p.periodBOffset ?? p.seedOuter;
+                        if (bOff !== undefined) document.getElementById('tm_periodBOffset').value = bOff;
+                        if (p.valueSeedOffset !== undefined) document.getElementById('tm_valueSeedOffset').value = p.valueSeedOffset;
                         if (p.finalRandSwitch !== undefined) document.getElementById('tm_finalRandSwitch').checked = !!p.finalRandSwitch;
                         break;
                     case 'QS':
                         if (p.lod !== undefined) document.getElementById('qs_lod').value = p.lod;
                         if (p.baseWaveFreq !== undefined) document.getElementById('qs_baseWaveFreq').value = p.baseWaveFreq;
                         if (p.stream2FreqMult !== undefined) document.getElementById('qs_stream2FreqMult').value = p.stream2FreqMult;
-                        if (p.quantLevelsMinMax) {
-                            document.getElementById('qs_quantMin').value = p.quantLevelsMinMax[0];
-                            document.getElementById('qs_quantMax').value = p.quantLevelsMinMax[1];
-                        }
-                        if (p.streamsOffset) {
-                            document.getElementById('qs_streamOffset1').value = p.streamsOffset[0];
-                            document.getElementById('qs_streamOffset2').value = p.streamsOffset[1];
-                        }
-                        if (p.quantOffsets) {
-                            document.getElementById('qs_quantOffset1').value = p.quantOffsets[0];
-                            document.getElementById('qs_quantOffset2').value = p.quantOffsets[1];
-                        }
+                        const qMin = p.quantLevelsMin ?? (p.quantLevelsMinMax ? p.quantLevelsMinMax[0] : undefined);
+                        if (qMin !== undefined) document.getElementById('qs_quantLevelsMin').value = qMin;
+                        const qMax = p.quantLevelsMax ?? (p.quantLevelsMinMax ? p.quantLevelsMinMax[1] : undefined);
+                        if (qMax !== undefined) document.getElementById('qs_quantLevelsMax').value = qMax;
+                        const st1 = p.stream1Offset ?? (p.streamsOffset ? p.streamsOffset[0] : (p.streamOffset1 ?? undefined));
+                        if (st1 !== undefined) document.getElementById('qs_stream1Offset').value = st1;
+                        const st2 = p.stream2Offset ?? (p.streamsOffset ? p.streamsOffset[1] : (p.streamOffset2 ?? undefined));
+                        if (st2 !== undefined) document.getElementById('qs_stream2Offset').value = st2;
+                        const qo1 = p.quantOffset1 ?? (p.quantOffsets ? p.quantOffsets[0] : undefined);
+                        if (qo1 !== undefined) document.getElementById('qs_quantOffset1').value = qo1;
+                        const qo2 = p.quantOffset2 ?? (p.quantOffsets ? p.quantOffsets[1] : undefined);
+                        if (qo2 !== undefined) document.getElementById('qs_quantOffset2').value = qo2;
                         if (p.streamSwitchDur !== undefined) document.getElementById('qs_streamSwitchDur').value = p.streamSwitchDur;
                         if (p.stream1QuantDur !== undefined) document.getElementById('qs_stream1QuantDur').value = p.stream1QuantDur;
                         if (p.stream2QuantDur !== undefined) document.getElementById('qs_stream2QuantDur').value = p.stream2QuantDur;
