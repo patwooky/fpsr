@@ -438,7 +438,9 @@ class FPSR_Output:
 # --------------------------
 # FPS-R: Stacked Modulo (SM)
 # --------------------------
-def fpsr_sm_base(frame, minHold, maxHold, reseedInterval, seedInner, seedOuter, finalRandSwitch=True):
+def fpsr_sm_base(frame: int, holdMin: int, holdMax: int, period: int,
+                 periodOffset: int, holdOffset: int,
+                 valueSeedOffset: int = 0, finalRandSwitch: bool = True) -> float:
     """
     (Pure implementation)
     Generates a persistent random value that holds for a calculated duration.
@@ -446,53 +448,45 @@ def fpsr_sm_base(frame, minHold, maxHold, reseedInterval, seedInner, seedOuter, 
     "hold duration". Second, it generates a stable integer for that duration,
     which is then used as a seed to produce the final, held random value.
 
-    [PORT]: Ported from C docstring for fpsr_sm_base.
-
     Args:
         frame (int): The current frame or time input.
-        minHold (int): The minimum duration (in frames) for a value to hold.
-        maxHold (int): The maximum duration (in frames) for a value to hold.
-        reseedInterval (int): The fixed interval at which a new hold duration is calculated.
-        seedInner (int): An offset for the random duration calculation to create unique sequences.
-        seedOuter (int): An offset for the final value calculation to create unique sequences.
-        finalRandSwitch (bool): A flag that can turn off the final randomisation step.
+        holdMin (int): The minimum duration (in frames) for a value to hold.
+        holdMax (int): The maximum duration (in frames) for a value to hold.
+        period (int): The fixed interval at which a new hold duration is calculated.
+        periodOffset (int): An offset for the duration calculation to shift the sampling phase.
+        holdOffset (int): An offset for the plateau calculation to shift the held coordinate phase.
+        valueSeedOffset (int): An offset for the hashing seed to decorrelate output values.
+        finalRandSwitch (bool): A flag to enable/disable the final randomisation step.
 
     Returns:
-        float: 
-        when finalRandSwitch is 0: 
-            randVal will be a whole number representing the currently held frame 
-            that remains constant for the hold duration.
-        when finalRandSwitch is 1: 
-            A float value between 0.0 and 1.0 that remains constant 
-            for the held duration.
+        float: If finalRandSwitch is True, a random value between 0.0 and 1.0. 
+               If False, the raw integer state value (as a float).
     """
     # --- 1. Calculate the random hold duration ---
-    if reseedInterval < 1:
-        reseedInterval = 1  # Prevent division by zero.
+    if period < 1:
+        period = 1  # Prevent division by zero.
 
-    # Use floor-based modulo to match Python for negative frames.
-    reseed_anchor = int(seedInner + frame) - i64_floor_mod(int(frame), int(reseedInterval))
+    # Use floor-based modulo to match C helper and Python semantics for negatives.
+    sample_anchor = int(periodOffset + frame) - i64_floor_mod(int(frame), int(period))
     
-    # Deterministic PRNG over 64-bit integer seed; result is double in [0,1].
-    rand_for_duration = portable_rand_u64(reseed_anchor)
+    # Deterministic PRNG over 64-bit integer seed; result is double in [0,1).
+    rand_for_duration = portable_rand_u64(sample_anchor)
     
     # Compute duration with explicit integer clamping: floor the scaled span into a pure integer
-    holdDuration = int(minHold + math.floor(rand_for_duration * (maxHold - minHold)))
+    holdDuration = int(holdMin + math.floor(rand_for_duration * (holdMax - holdMin)))
 
     if holdDuration < 1:
         holdDuration = 1  # Prevent division by zero.
 
     # --- 2. Generate the stable integer "state" for the hold period ---
     # Align down using floor-mod semantics for negative inputs.
-    held_integer_state = i64_align_down(int(seedOuter + frame), int(holdDuration))
+    held_integer_state = i64_align_down(int(holdOffset + frame), int(holdDuration))
 
     # --- 3. Use the stable state as a seed for the final random value (or bypass) ---
     if finalRandSwitch:
-        # The held_integer_state is the unique identifier.
-        # Pass it directly to the SplitMix64 hasher.
-        fpsr_output = portable_rand_u64(held_integer_state)
+        seed = _to_uint64(int(held_integer_state) + int(valueSeedOffset))
+        fpsr_output = portable_rand_u64(seed)
     else:
-        # Return the raw integer state as a float (matches C's cast).
         fpsr_output = float(held_integer_state)
     
     return fpsr_output
@@ -500,7 +494,9 @@ def fpsr_sm_base(frame, minHold, maxHold, reseedInterval, seedInner, seedOuter, 
 # ---------------------------
 # FPS-R: Toggled Modulo (TM)
 # ---------------------------
-def fpsr_tm_base(frame, periodA, periodB, periodSwitch, seedInner, seedOuter, finalRandSwitch=True):
+def fpsr_tm_base(frame: int, periodA: int, periodB: int, periodSwitch: int,
+                 periodSwitchOffset: int, periodAOffset: int, periodBOffset: int,
+                 valueSeedOffset: int = 0, finalRandSwitch: bool = True) -> float:
     """
     (Pure implementation)
     Generates a persistent value that holds for a rhythmically toggled duration.
@@ -508,50 +504,50 @@ def fpsr_tm_base(frame, periodA, periodB, periodSwitch, seedInner, seedOuter, fi
     between two fixed periods. This creates a predictable, rhythmic, or mechanical
     "move-and-hold" pattern, as opposed to the organic randomness of SM.
 
-    [PORT]: Ported from C docstring for fpsr_tm_base.
-
     Args:
         frame (int): The current frame or time input.
         periodA (int): The first hold duration (in frames).
         periodB (int): The second hold duration (in frames).
         periodSwitch (int): The fixed interval at which the hold duration is toggled.
-        seedInner (int): An offset for the toggle clock to de-sync it from the main clock.
-        seedOuter (int): An offset for the main clock to create unique output sequences.
+        periodSwitchOffset (int): An offset for the toggle clock to de-sync it from the main clock.
+        periodAOffset (int): Phase offset applied to the coordinate frame when period A is active.
+        periodBOffset (int): Phase offset applied to the coordinate frame when period B is active.
+        valueSeedOffset (int): An offset for the hashing seed to decorrelate output values.
         finalRandSwitch (bool): A flag to enable/disable the final randomisation step.
 
     Returns:
-        float: 
-        when finalRandSwitch is 0: 
-            An integer value representing the currently held frame state.
-        when finalRandSwitch is 1: 
-            A float value between 0.0 and 1.0 that holds for the toggled duration.
+        float: If finalRandSwitch is True, a random value between 0.0 and 1.0. 
+               If False, the raw integer state value (as a float).
     """
     # --- 1. Determine the hold duration by toggling between two periods ---
     if periodSwitch < 1:
         periodSwitch = 1  # Prevent division by zero.
 
-    # The "inner clock" is offset by seedInner to de-correlate it from the main frame.
-    inner_clock_frame = int(seedInner + frame)
+    # The switch frame is offset by periodSwitchOffset to de-correlate toggle phase.
+    switch_frame = int(periodSwitchOffset + frame)
     
     # Use floor-based modulo for cross-language consistency with the C helper.
-    r = i64_floor_mod(inner_clock_frame, int(periodSwitch))
+    r = i64_floor_mod(switch_frame, int(periodSwitch))
 
     # Toggle threshold at exactly half the period using integer math (no FP rounding).
-    holdDuration = periodA if (2 * r) < periodSwitch else periodB
+    is_period_a = (2 * r) < periodSwitch
+    holdDuration = periodA if is_period_a else periodB
+    holdOffset = periodAOffset if is_period_a else periodBOffset
 
     if holdDuration < 1:
         holdDuration = 1  # Prevent division by zero.
 
     # --- 2. Generate the stable integer "state" for the hold period ---
     # The "outer clock" is offset by seedOuter to create unique output sequences.
-    outer_clock_frame = int(seedOuter + frame)
+    outer_clock_frame = int(holdOffset + frame)
     held_integer_state = i64_align_down(outer_clock_frame, int(holdDuration))
 
     # --- 3. Use the stable state as a seed for the final random value (or bypass) ---
     if finalRandSwitch:
         # The held_integer_state is the unique identifier.
         # Pass it directly to the SplitMix64 hasher.
-        fpsr_output = portable_rand_u64(held_integer_state)
+        seed = _to_uint64(int(held_integer_state) + int(valueSeedOffset))
+        fpsr_output = portable_rand_u64(seed)
     else:
         fpsr_output = float(held_integer_state)
     
@@ -560,8 +556,10 @@ def fpsr_tm_base(frame, periodA, periodB, periodSwitch, seedInner, seedOuter, fi
 # -------------------------------
 # FPS-R: Quantised Switching (QS)
 # -------------------------------
-def fpsr_qs_base(frame, baseWaveFreq, stream2FreqMult, quantLevelsMinMax, streamsOffset, quantOffsets,
-                 streamSwitchDur, stream1QuantDur, stream2QuantDur, finalRandSwitch=True, wavetable=None):
+def fpsr_qs_base(frame: int, baseWaveFreq: float, stream2FreqMult: float,
+                 quantLevelsMinMax: list[int], streamsOffset: list[int], quantOffsets: list[int],
+                 streamSwitchDur: int, stream1QuantDur: int, stream2QuantDur: int,
+                 valueSeedOffset: int = 0, finalRandSwitch: bool = True, wavetable: object = None) -> FPSR_Output:
     """
     (Pure implementation for wrapper)
     Generates a quantized wavetable-based persistent random value using two streams.
@@ -570,8 +568,6 @@ def fpsr_qs_base(frame, baseWaveFreq, stream2FreqMult, quantLevelsMinMax, stream
     from within the [min, max] range at a set interval, and the output alternates
     between the two streams based on a defined switch duration. The final output can
     optionally be further randomized.
-
-    [PORT]: Ported from C docstring for fpsr_qs_base.
 
     Args:
         frame (int): The current frame or time input.
@@ -583,7 +579,8 @@ def fpsr_qs_base(frame, baseWaveFreq, stream2FreqMult, quantLevelsMinMax, stream
         streamSwitchDur (int): The duration (in frames) before switching between streams.
         stream1QuantDur (int): The quantization duration (in frames) for stream 1.
         stream2QuantDur (int): The quantization duration (in frames) for stream 2.
-        finalRandSwitch (bool): A flag that can turn off the final randomisation step.
+        valueSeedOffset (int): An offset for the hashing seed to decorrelate output values.
+        finalRandSwitch (bool): A flag to enable/disable the final randomisation step.
         wavetable (FPSR_Wavetable|list|None): Optional custom wavetable (None = default sine).
 
     Returns:
@@ -648,8 +645,8 @@ def fpsr_qs_base(frame, baseWaveFreq, stream2FreqMult, quantLevelsMinMax, stream
 
     # --- 4. Hash the final output to create a random-looking value (or bypass) ---
     if finalRandSwitch:
-        hashed_int = math.floor(active_stream_val * 1000000.0)
-        output.randVal = portable_rand_u64(hashed_int)
+        final_seed = _to_uint64(int(math.floor(active_stream_val * 1000000000.0)) + int(valueSeedOffset))
+        output.randVal = portable_rand_u64(final_seed)
     else:
         output.randVal = active_stream_val
         
@@ -820,10 +817,11 @@ def fpsr_bd_base(
 
 def fpsr_sm_get_details(
     frame: int, frame_multiplier: float,
-    minHold: int, maxHold: int,
-    reseedInterval: int, seedInner: int, seedOuter: int, finalRandSwitch: bool,
-    lod: int, max_search_frames: int,
-    seg_block_length: int,
+    holdMin: int, holdMax: int,
+    period: int, periodOffset: int, holdOffset: int,
+    valueSeedOffset: int = 0, finalRandSwitch: bool = True,
+    lod: int = 2, max_search_frames: int = 50,
+    seg_block_length: int = 5,
     varispeed_hold_block_count: int = -1
 ) -> FPSR_Output:
     """
@@ -838,11 +836,12 @@ def fpsr_sm_get_details(
             < 1.0 = Slow-Motion (Time Stretch)
             = 1.0 = Normal Speed
             > 1.0 = Fast-Motion (Time Compression)
-        minHold (int): Algorithm parameter.
-        maxHold (int): Algorithm parameter.
-        reseedInterval (int): Algorithm parameter.
-        seedInner (int): Algorithm parameter.
-        seedOuter (int): Algorithm parameter.
+        holdMin (int): Algorithm parameter.
+        holdMax (int): Algorithm parameter.
+        period (int): Algorithm parameter.
+        periodOffset (int): Algorithm parameter.
+        holdOffset (int): Algorithm parameter.
+        valueSeedOffset (int): Algorithm parameter.
         finalRandSwitch (bool): Algorithm parameter.
         lod (int): The level of detail to calculate.
         max_search_frames (int): A safety limit for the backward/forward search.
@@ -900,21 +899,21 @@ def fpsr_sm_get_details(
     if varispeed_hold_block_count < 0 or segment_index < varispeed_hold_block_count:
         # --- MODE 1: "Tape Varispeed" (Anchor) ---
         # Repeat the value of the `master_frame` from the Content Timeline.
-        out.randVal = float(fpsr_sm_base(master_frame, int(minHold), int(maxHold), int(reseedInterval), int(seedInner), int(seedOuter), finalRandSwitch))
+        out.randVal = float(fpsr_sm_base(master_frame, int(holdMin), int(holdMax), int(period), int(periodOffset), int(holdOffset), int(valueSeedOffset), finalRandSwitch))
     else:
         # --- MODE 2: "Telescopic Extension" (Generative Phrase) ---
         gap_seed = _splitmix64(_to_uint64(int(master_frame) + int(segment_index)))
         
         # Call using `local_progress_in_segment` (from Application Timeline)
-        # and inject the unique `gap_seed` as 'seedInner'.
-        out.randVal = float(fpsr_sm_base(local_progress_in_segment, int(minHold), int(maxHold), int(reseedInterval), int(gap_seed), int(seedOuter), finalRandSwitch))
+        # and inject the unique `gap_seed` as 'periodOffset'.
+        out.randVal = float(fpsr_sm_base(local_progress_in_segment, int(holdMin), int(holdMax), int(period), int(gap_seed), int(holdOffset), int(valueSeedOffset), finalRandSwitch))
     # --- (END) HIERARCHICAL PHRASED QUANTISATION (HPQ) LOGIC ---
     
     if lod < 1: return out
 
     # LOD 1: Compare with previous frame to check for change.
     # This call is on the "Application Timeline".
-    prev_out = fpsr_sm_get_details(frame - 1, frame_multiplier, minHold, maxHold, reseedInterval, seedInner, seedOuter, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count)
+    prev_out = fpsr_sm_get_details(frame - 1, frame_multiplier, holdMin, holdMax, period, periodOffset, holdOffset, valueSeedOffset, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count)
     out.randVal_previous = prev_out.randVal 
     out.has_changed = 1 if (out.randVal != prev_out.randVal) else 0
 
@@ -933,7 +932,7 @@ def fpsr_sm_get_details(
         bound_low_int = frame
         step_int = 1
         while (frame - step_int > frame - max_search_frames): 
-            val_at_probe = fpsr_sm_get_details(frame - step_int, frame_multiplier, minHold, maxHold, reseedInterval, seedInner, seedOuter, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count).randVal
+            val_at_probe = fpsr_sm_get_details(frame - step_int, frame_multiplier, holdMin, holdMax, period, periodOffset, holdOffset, valueSeedOffset, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count).randVal
             if (val_at_probe != out.randVal):
                 bound_low_int = frame - step_int
                 break
@@ -946,9 +945,9 @@ def fpsr_sm_get_details(
         result_int = frame - max_search_frames + 1
         while(low_int <= high_int):
             mid_int = low_int + (high_int - low_int) // 2
-            mid_val = fpsr_sm_get_details(mid_int, frame_multiplier, minHold, maxHold, reseedInterval, seedInner, seedOuter, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count).randVal
+            mid_val = fpsr_sm_get_details(mid_int, frame_multiplier, holdMin, holdMax, period, periodOffset, holdOffset, valueSeedOffset, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count).randVal
             if (mid_val == out.randVal):
-                prev_mid_val = fpsr_sm_get_details(mid_int - 1, frame_multiplier, minHold, maxHold, reseedInterval, seedInner, seedOuter, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count).randVal
+                prev_mid_val = fpsr_sm_get_details(mid_int - 1, frame_multiplier, holdMin, holdMax, period, periodOffset, holdOffset, valueSeedOffset, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count).randVal
                 if (prev_mid_val != out.randVal):
                     result_int = mid_int
                     break
@@ -962,7 +961,7 @@ def fpsr_sm_get_details(
     bound_high_int = frame
     step_int = 1
     while (frame + step_int < frame + max_search_frames): 
-        val_at_probe = fpsr_sm_get_details(frame + step_int, frame_multiplier, minHold, maxHold, reseedInterval, seedInner, seedOuter, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count).randVal
+        val_at_probe = fpsr_sm_get_details(frame + step_int, frame_multiplier, holdMin, holdMax, period, periodOffset, holdOffset, valueSeedOffset, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count).randVal
         if (val_at_probe != out.randVal):
             bound_high_int = frame + step_int
             next_val_candidate = val_at_probe
@@ -976,7 +975,7 @@ def fpsr_sm_get_details(
     result_int = frame + max_search_frames
     while(low_int <= high_int):
         mid_int = low_int + (high_int - low_int) // 2
-        mid_val = fpsr_sm_get_details(mid_int, frame_multiplier, minHold, maxHold, reseedInterval, seedInner, seedOuter, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count).randVal
+        mid_val = fpsr_sm_get_details(mid_int, frame_multiplier, holdMin, holdMax, period, periodOffset, holdOffset, valueSeedOffset, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count).randVal
         if (mid_val != out.randVal):
             result_int = mid_int
             next_val_candidate = mid_val
@@ -1001,9 +1000,11 @@ def fpsr_sm_get_details(
 def fpsr_tm_get_details(
     frame: int, frame_multiplier: float,
     periodA: int, periodB: int,
-    periodSwitch: int, seedInner: int, seedOuter: int, finalRandSwitch: bool,
-    lod: int, max_search_frames: int,
-    seg_block_length: int,
+    periodSwitch: int, periodSwitchOffset: int,
+    periodAOffset: int = 0, periodBOffset: int = 0,
+    valueSeedOffset: int = 0, finalRandSwitch: bool = True,
+    lod: int = 2, max_search_frames: int = 50,
+    seg_block_length: int = 5,
     varispeed_hold_block_count: int = -1
 ) -> FPSR_Output:
     """
@@ -1021,8 +1022,10 @@ def fpsr_tm_get_details(
         periodA (int): Algorithm parameter.
         periodB (int): Algorithm parameter.
         periodSwitch (int): Algorithm parameter.
-        seedInner (int): Algorithm parameter.
-        seedOuter (int): Algorithm parameter.
+        periodSwitchOffset (int): Algorithm parameter.
+        periodAOffset (int): Phase offset applied when period A is active.
+        periodBOffset (int): Phase offset applied when period B is active.
+        valueSeedOffset (int): Algorithm parameter.
         finalRandSwitch (bool): Algorithm parameter.
         lod (int): The level of detail to calculate.
         max_search_frames (int): A safety limit for the backward/forward search.
@@ -1062,18 +1065,18 @@ def fpsr_tm_get_details(
     # varispeed_hold_block_count == 0: Mode 2 immediately (Obfuscation / Alternate Timeline: paints over original values)
     if varispeed_hold_block_count < 0 or segment_index < varispeed_hold_block_count:
         # --- MODE 1: "Tape Varispeed" (Anchor) ---
-        out.randVal = float(fpsr_tm_base(master_frame, int(periodA), int(periodB), int(periodSwitch), int(seedInner), int(seedOuter), finalRandSwitch))
+        out.randVal = float(fpsr_tm_base(master_frame, int(periodA), int(periodB), int(periodSwitch), int(periodSwitchOffset), int(periodAOffset), int(periodBOffset), int(valueSeedOffset), finalRandSwitch))
     else:
         # --- MODE 2: "Telescopic Extension" (Generative Phrase) ---
         gap_seed = _splitmix64(_to_uint64(int(master_frame) + int(segment_index)))
-        # Inject the unique `gap_seed` as 'seedInner'.
-        out.randVal = float(fpsr_tm_base(local_progress_in_segment, int(periodA), int(periodB), int(periodSwitch), int(gap_seed), int(seedOuter), finalRandSwitch))
+        # Inject the unique `gap_seed` as 'periodSwitchOffset'.
+        out.randVal = float(fpsr_tm_base(local_progress_in_segment, int(periodA), int(periodB), int(periodSwitch), int(gap_seed), int(periodAOffset), int(periodBOffset), int(valueSeedOffset), finalRandSwitch))
     # --- (END) HIERARCHICAL PHRASED QUANTISATION (HPQ) LOGIC ---
     
     if lod < 1: return out
 
     # LOD 1
-    prev_out = fpsr_tm_get_details(frame - 1, frame_multiplier, periodA, periodB, periodSwitch, seedInner, seedOuter, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count)
+    prev_out = fpsr_tm_get_details(frame - 1, frame_multiplier, periodA, periodB, periodSwitch, periodSwitchOffset, periodAOffset, periodBOffset, valueSeedOffset, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count)
     out.randVal_previous = prev_out.randVal 
     out.has_changed = 1 if (out.randVal != prev_out.randVal) else 0
     
@@ -1090,7 +1093,7 @@ def fpsr_tm_get_details(
         bound_low_int = frame
         step_int = 1
         while (frame - step_int > frame - max_search_frames):
-            val_at_probe = fpsr_tm_get_details(frame - step_int, frame_multiplier, periodA, periodB, periodSwitch, seedInner, seedOuter, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count).randVal
+            val_at_probe = fpsr_tm_get_details(frame - step_int, frame_multiplier, periodA, periodB, periodSwitch, periodSwitchOffset, periodAOffset, periodBOffset, valueSeedOffset, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count).randVal
             if (val_at_probe != out.randVal):
                 bound_low_int = frame - step_int
                 break
@@ -1102,9 +1105,9 @@ def fpsr_tm_get_details(
         result_int = frame - max_search_frames + 1
         while(low_int <= high_int):
             mid_int = low_int + (high_int - low_int) // 2
-            mid_val = fpsr_tm_get_details(mid_int, frame_multiplier, periodA, periodB, periodSwitch, seedInner, seedOuter, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count).randVal
+            mid_val = fpsr_tm_get_details(mid_int, frame_multiplier, periodA, periodB, periodSwitch, periodSwitchOffset, periodAOffset, periodBOffset, valueSeedOffset, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count).randVal
             if (mid_val == out.randVal):
-                prev_mid_val = fpsr_tm_get_details(mid_int - 1, frame_multiplier, periodA, periodB, periodSwitch, seedInner, seedOuter, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count).randVal
+                prev_mid_val = fpsr_tm_get_details(mid_int - 1, frame_multiplier, periodA, periodB, periodSwitch, periodSwitchOffset, periodAOffset, periodBOffset, valueSeedOffset, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count).randVal
                 if (prev_mid_val != out.randVal):
                     result_int = mid_int
                     break
@@ -1117,7 +1120,7 @@ def fpsr_tm_get_details(
     bound_high_int = frame
     step_int = 1
     while (frame + step_int < frame + max_search_frames):
-        val_at_probe = fpsr_tm_get_details(frame + step_int, frame_multiplier, periodA, periodB, periodSwitch, seedInner, seedOuter, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count).randVal
+        val_at_probe = fpsr_tm_get_details(frame + step_int, frame_multiplier, periodA, periodB, periodSwitch, periodSwitchOffset, periodAOffset, periodBOffset, valueSeedOffset, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count).randVal
         if (val_at_probe != out.randVal):
             bound_high_int = frame + step_int
             next_val_candidate = val_at_probe
@@ -1130,7 +1133,7 @@ def fpsr_tm_get_details(
     result_int = frame + max_search_frames
     while(low_int <= high_int):
         mid_int = low_int + (high_int - low_int) // 2
-        mid_val = fpsr_tm_get_details(mid_int, frame_multiplier, periodA, periodB, periodSwitch, seedInner, seedOuter, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count).randVal
+        mid_val = fpsr_tm_get_details(mid_int, frame_multiplier, periodA, periodB, periodSwitch, periodSwitchOffset, periodAOffset, periodBOffset, valueSeedOffset, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count).randVal
         if (mid_val != out.randVal):
             result_int = mid_int
             next_val_candidate = mid_val
@@ -1155,9 +1158,10 @@ def fpsr_qs_get_details(
     frame: int, frame_multiplier: float,
     baseWaveFreq: float, stream2FreqMult: float,
     quantLevelsMinMax: list, streamsOffset: list, quantOffsets: list,
-    streamSwitchDur: int, stream1QuantDur: int, stream2QuantDur: int, finalRandSwitch: bool,
-    lod: int, max_search_frames: int,
-    seg_block_length: int,
+    streamSwitchDur: int, stream1QuantDur: int, stream2QuantDur: int,
+    valueSeedOffset: int = 0, finalRandSwitch: bool = True,
+    lod: int = 2, max_search_frames: int = 50,
+    seg_block_length: int = 5,
     varispeed_hold_block_count: int = -1,
     wavetable=None
 ) -> FPSR_Output:
@@ -1181,6 +1185,7 @@ def fpsr_qs_get_details(
         streamSwitchDur (int): Algorithm parameter.
         stream1QuantDur (int): Algorithm parameter.
         stream2QuantDur (int): Algorithm parameter.
+        valueSeedOffset (int): Algorithm parameter.
         finalRandSwitch (bool): Algorithm parameter.
         lod (int): The level of detail to calculate.
         max_search_frames (int): A safety limit for the backward/forward search.
@@ -1217,7 +1222,7 @@ def fpsr_qs_get_details(
     base_qs_output = None
     if varispeed_hold_block_count < 0 or segment_index < varispeed_hold_block_count:
         # --- MODE 1: "Tape Varispeed" (Anchor) ---
-        base_qs_output = fpsr_qs_base(master_frame, float(baseWaveFreq), float(stream2FreqMult), quantLevelsMinMax, streamsOffset, quantOffsets, int(streamSwitchDur), int(stream1QuantDur), int(stream2QuantDur), finalRandSwitch, wavetable)
+        base_qs_output = fpsr_qs_base(master_frame, float(baseWaveFreq), float(stream2FreqMult), quantLevelsMinMax, streamsOffset, quantOffsets, int(streamSwitchDur), int(stream1QuantDur), int(stream2QuantDur), int(valueSeedOffset), finalRandSwitch, wavetable)
     else:
         # --- MODE 2: "Telescopic Extension" (Generative Phrase) ---
         gap_seed = _splitmix64(_to_uint64(int(master_frame) + int(segment_index)))
@@ -1228,7 +1233,7 @@ def fpsr_qs_get_details(
             quantOffsets[1] + int((_to_uint64(gap_seed) >> 32) & 0xFFFFFFFF)
         ]
         
-        base_qs_output = fpsr_qs_base(local_progress_in_segment, float(baseWaveFreq), float(stream2FreqMult), quantLevelsMinMax, streamsOffset, new_quantOffsets, int(streamSwitchDur), int(stream1QuantDur), int(stream2QuantDur), finalRandSwitch, wavetable)
+        base_qs_output = fpsr_qs_base(local_progress_in_segment, float(baseWaveFreq), float(stream2FreqMult), quantLevelsMinMax, streamsOffset, new_quantOffsets, int(streamSwitchDur), int(stream1QuantDur), int(stream2QuantDur), int(valueSeedOffset), finalRandSwitch, wavetable)
     # --- (END) HIERARCHICAL PHRASED QUANTISATION (HPQ) LOGIC ---
     
     # Copy base results into the main output object
@@ -1237,7 +1242,7 @@ def fpsr_qs_get_details(
     if lod < 1: return out
 
     # LOD 1
-    prev_out = fpsr_qs_get_details(frame - 1, frame_multiplier, baseWaveFreq, stream2FreqMult, quantLevelsMinMax, streamsOffset, quantOffsets, streamSwitchDur, stream1QuantDur, stream2QuantDur, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count, wavetable)
+    prev_out = fpsr_qs_get_details(frame - 1, frame_multiplier, baseWaveFreq, stream2FreqMult, quantLevelsMinMax, streamsOffset, quantOffsets, streamSwitchDur, stream1QuantDur, stream2QuantDur, valueSeedOffset, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count, wavetable)
     out.randVal_previous = prev_out.randVal
     out.has_changed = 1 if (out.randVal != prev_out.randVal) else 0
     
@@ -1254,7 +1259,7 @@ def fpsr_qs_get_details(
         bound_low_int = frame
         step_int = 1
         while (frame - step_int > frame - max_search_frames): 
-            probe_qs_output = fpsr_qs_get_details(frame - step_int, frame_multiplier, baseWaveFreq, stream2FreqMult, quantLevelsMinMax, streamsOffset, quantOffsets, streamSwitchDur, stream1QuantDur, stream2QuantDur, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count, wavetable)
+            probe_qs_output = fpsr_qs_get_details(frame - step_int, frame_multiplier, baseWaveFreq, stream2FreqMult, quantLevelsMinMax, streamsOffset, quantOffsets, streamSwitchDur, stream1QuantDur, stream2QuantDur, valueSeedOffset, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count, wavetable)
             if (probe_qs_output.randVal != out.randVal):
                 bound_low_int = frame - step_int
                 break
@@ -1266,9 +1271,9 @@ def fpsr_qs_get_details(
         result_int = frame - max_search_frames + 1
         while(low_int <= high_int):
             mid_int = low_int + (high_int - low_int) // 2
-            mid_qs_output = fpsr_qs_get_details(mid_int, frame_multiplier, baseWaveFreq, stream2FreqMult, quantLevelsMinMax, streamsOffset, quantOffsets, streamSwitchDur, stream1QuantDur, stream2QuantDur, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count, wavetable)
+            mid_qs_output = fpsr_qs_get_details(mid_int, frame_multiplier, baseWaveFreq, stream2FreqMult, quantLevelsMinMax, streamsOffset, quantOffsets, streamSwitchDur, stream1QuantDur, stream2QuantDur, valueSeedOffset, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count, wavetable)
             if (mid_qs_output.randVal == out.randVal):
-                mid_minus_step_qs_output = fpsr_qs_get_details(mid_int - 1, frame_multiplier, baseWaveFreq, stream2FreqMult, quantLevelsMinMax, streamsOffset, quantOffsets, streamSwitchDur, stream1QuantDur, stream2QuantDur, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count, wavetable)
+                mid_minus_step_qs_output = fpsr_qs_get_details(mid_int - 1, frame_multiplier, baseWaveFreq, stream2FreqMult, quantLevelsMinMax, streamsOffset, quantOffsets, streamSwitchDur, stream1QuantDur, stream2QuantDur, valueSeedOffset, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count, wavetable)
                 if (mid_minus_step_qs_output.randVal != out.randVal):
                     result_int = mid_int
                     break
@@ -1281,7 +1286,7 @@ def fpsr_qs_get_details(
     bound_high_int = frame
     step_int = 1
     while (frame + step_int < frame + max_search_frames): 
-        probe_qs_output = fpsr_qs_get_details(frame + step_int, frame_multiplier, baseWaveFreq, stream2FreqMult, quantLevelsMinMax, streamsOffset, quantOffsets, streamSwitchDur, stream1QuantDur, stream2QuantDur, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count, wavetable)
+        probe_qs_output = fpsr_qs_get_details(frame + step_int, frame_multiplier, baseWaveFreq, stream2FreqMult, quantLevelsMinMax, streamsOffset, quantOffsets, streamSwitchDur, stream1QuantDur, stream2QuantDur, valueSeedOffset, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count, wavetable)
         if (probe_qs_output.randVal != out.randVal):
             bound_high_int = frame + step_int
             next_val_candidate = probe_qs_output.randVal
@@ -1294,7 +1299,7 @@ def fpsr_qs_get_details(
     result_int = frame + max_search_frames
     while(low_int <= high_int):
         mid_int = low_int + (high_int - low_int) // 2
-        mid_qs_output = fpsr_qs_get_details(mid_int, frame_multiplier, baseWaveFreq, stream2FreqMult, quantLevelsMinMax, streamsOffset, quantOffsets, streamSwitchDur, stream1QuantDur, stream2QuantDur, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count, wavetable)
+        mid_qs_output = fpsr_qs_get_details(mid_int, frame_multiplier, baseWaveFreq, stream2FreqMult, quantLevelsMinMax, streamsOffset, quantOffsets, streamSwitchDur, stream1QuantDur, stream2QuantDur, valueSeedOffset, finalRandSwitch, 0, 0, seg_block_length, varispeed_hold_block_count, wavetable)
         if (mid_qs_output.randVal != out.randVal):
             result_int = mid_int
             next_val_candidate = mid_qs_output.randVal
@@ -1528,32 +1533,40 @@ if __name__ == "__main__":
         
         if algo == 0:
             # Parameters for FPS-R:SM
-            minHoldFrames = 7      # Minimum hold duration
-            maxHoldFrames = 9      # Maximum hold duration
-            reseedFrames = 6       # Reseed interval
-            offsetInner = -41      # Inner seed offset
-            offsetOuter = 23       # Outer seed offset
+            holdMin = 7            # Minimum hold duration
+            holdMax = 9            # Maximum hold duration
+            period = 6             # Reseed interval
+            periodOffset = -41     # Inner seed offset
+            holdOffset = 23        # Outer seed offset
+            valueSeedOffset = 0    # Value seed offset
             finalRandSwitch = True # Final randomisation switch
             max_search_frames = 50 # Safety limit for search
 
             # Call fpsr_sm_get_details
-            output = fpsr_sm_get_details(frame, frame_multiplier, minHoldFrames, maxHoldFrames, reseedFrames, offsetInner, offsetOuter, finalRandSwitch, lod, max_search_frames, seg_block_length, varispeed_hold_block_count)
-        
+            output = fpsr_sm_get_details(
+                frame, frame_multiplier, holdMin, holdMax, period, periodOffset, holdOffset,
+                valueSeedOffset, finalRandSwitch, lod, max_search_frames, seg_block_length, varispeed_hold_block_count
+            )
+            
         elif algo == 1:
             # Parameters for FPS-R:TM
-            periodA = 8            # First hold duration
-            periodB = 5            # Second hold duration
-            periodSwitch = 6       # Period switch interval
-            offsetInner = 15       # Inner seed offset
-            offsetOuter = 0        # Outer seed offset
-            finalRandSwitch = True # Final randomisation switch
-            max_search_frames = 50 # Safety limit for search
+            periodA = 8               # First hold duration
+            periodB = 5               # Second hold duration
+            periodSwitch = 6          # Period switch interval
+            periodSwitchOffset = 15   # Inner seed offset
+            periodAOffset = 0         # Outer seed offset for period A
+            periodBOffset = 0         # Outer seed offset for period B
+            valueSeedOffset = 0       # Value seed offset
+            finalRandSwitch = True    # Final randomisation switch
+            max_search_frames = 50    # Safety limit for search
 
             # Call fpsr_tm_get_details
-            output = fpsr_tm_get_details(frame, frame_multiplier,
-                periodA, periodB, periodSwitch, offsetInner, offsetOuter, 
-                finalRandSwitch, lod, max_search_frames, seg_block_length, varispeed_hold_block_count)
-        
+            output = fpsr_tm_get_details(
+                frame, frame_multiplier, periodA, periodB, periodSwitch, periodSwitchOffset,
+                periodAOffset, periodBOffset, valueSeedOffset, finalRandSwitch,
+                lod, max_search_frames, seg_block_length, varispeed_hold_block_count
+            )
+
         elif algo == 2:
             # Parameters for FPS-R:QS
             baseWaveFreq = 0.012    # Base wave frequency for stream 1
@@ -1564,16 +1577,19 @@ if __name__ == "__main__":
             streamSwitchDur = 8        # Duration after which streams switch
             stream1QuantDur = 10       # Duration for stream 1 quantisation hold
             stream2QuantDur = 13       # Duration for stream 2 quantisation hold
+            valueSeedOffset = 0        # Value seed offset
             finalRandSwitch = True     # Final randomisation switch
             wavetable = None           # Default sine wavetable
             max_search_frames = 50     # Safety limit for search
 
             # Call fpsr_qs_get_details
-            output = fpsr_qs_get_details(frame, frame_multiplier, baseWaveFreq, stream2FreqMult, 
+            output = fpsr_qs_get_details(
+                frame, frame_multiplier, baseWaveFreq, stream2FreqMult, 
                 quantLevelsMinMax, streamsOffset, quantOffsets, streamSwitchDur, 
-                stream1QuantDur, stream2QuantDur, finalRandSwitch, 
-                lod, max_search_frames, seg_block_length, varispeed_hold_block_count, wavetable)
-        
+                stream1QuantDur, stream2QuantDur, valueSeedOffset, finalRandSwitch, 
+                lod, max_search_frames, seg_block_length, varispeed_hold_block_count, wavetable
+            )
+
         elif algo == 3:
             # Parameters for FPS-R:BD
             p_block_size = 64           # Size of the macro-rhythm block

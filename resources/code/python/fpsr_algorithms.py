@@ -383,7 +383,9 @@ FPS-R: Stacked Modulo (SM)
 """
 
 # [PORT UPDATE] Renamed to fpsr_sm_base to match C reference
-def fpsr_sm_base(frame, minHold, maxHold, reseedInterval, seedInner, seedOuter, finalRandSwitch=True):
+def fpsr_sm_base(frame: int, holdMin: int, holdMax: int, period: int,
+                 periodOffset: int, holdOffset: int,
+                 valueSeedOffset: int = 0, finalRandSwitch: bool = True) -> float:
     """
     Produces a pseudo-random value that persists across multiple frames, held for a calculated duration.
     The hold timing varies over time, driven by deterministic interference between reseeded modular rhythms.
@@ -391,11 +393,12 @@ def fpsr_sm_base(frame, minHold, maxHold, reseedInterval, seedInner, seedOuter, 
 
     Args:
         frame (int): The current frame or time input.
-        minHold (int): The minimum duration (in frames) for a value to hold.
-        maxHold (int): The maximum duration (in frames) for a value to hold.
-        reseedInterval (int): The fixed interval at which a new hold duration is calculated.
-        seedInner (int): An offset for the random duration calculation to create unique sequences.
-        seedOuter (int): An offset for the final value calculation to create unique sequences.
+        holdMin (int): The minimum duration (in frames) for a value to hold.
+        holdMax (int): The maximum duration (in frames) for a value to hold.
+        period (int): The fixed interval at which a new hold duration is calculated.
+        periodOffset (int): An offset for the duration calculation to shift the sampling phase.
+        holdOffset (int): An offset for the plateau calculation to shift the held coordinate phase.
+        valueSeedOffset (int): An offset for the hashing seed to decorrelate output values.
         finalRandSwitch (bool): A flag to enable/disable the final randomisation step.
 
     Returns:
@@ -403,34 +406,29 @@ def fpsr_sm_base(frame, minHold, maxHold, reseedInterval, seedInner, seedOuter, 
                If False, the raw integer state value (as a float).
     """
     # --- 1. Calculate the random hold duration ---
-    if reseedInterval < 1:
-        reseedInterval = 1  # Prevent division by zero.
+    if period < 1:
+        period = 1  # Prevent division by zero.
 
     # Use floor-based modulo to match C helper and Python semantics for negatives.
-    # [PORT UPDATE] Cast seed to int to ensure portable_rand_u64 receives an int
-    reseed_anchor = int(seedInner + frame) - i64_floor_mod(int(frame), int(reseedInterval))
+    sample_anchor = int(periodOffset + frame) - i64_floor_mod(int(frame), int(period))
 
     # Deterministic PRNG over 64-bit integer seed; result is double in [0,1).
-    rand_for_duration = portable_rand_u64(reseed_anchor)
+    rand_for_duration = portable_rand_u64(sample_anchor)
 
     # Compute duration with explicit integer clamping: floor the scaled span into a pure integer
-    holdDuration = int(minHold + math.floor(rand_for_duration * (maxHold - minHold)))
+    holdDuration = int(holdMin + math.floor(rand_for_duration * (holdMax - holdMin)))
 
     if holdDuration < 1:
         holdDuration = 1  # Prevent division by zero.
 
     # --- 2. Generate the stable integer "state" for the hold period ---
     # Align down using floor-mod semantics for negative inputs to ensure parity.
-    held_integer_state = i64_align_down(int(seedOuter + frame), int(holdDuration))
+    held_integer_state = i64_align_down(int(holdOffset + frame), int(holdDuration))
 
     # --- 3. Use the stable state as a seed for the final random value (or bypass) ---
     if finalRandSwitch:
-        # [PORT UPDATE] Match the canonical C implementation.
-        # The C version directly uses the 64-bit 'held_integer_state' as the
-        # seed. The previous Python version multiplied this by 100,000.
-        # This update removes that multiplication to align with the C reference.
-        # portable_rand_u64 will handle casting to uint64 internally.
-        fpsr_output = portable_rand_u64(held_integer_state)
+        seed = _to_uint64(int(held_integer_state) + int(valueSeedOffset))
+        fpsr_output = portable_rand_u64(seed)
     else:
         # Return the raw integer state as a float (matches C's cast).
         fpsr_output = float(held_integer_state)
@@ -440,17 +438,18 @@ def fpsr_sm_base(frame, minHold, maxHold, reseedInterval, seedInner, seedOuter, 
 # Sample code to call the function
 # Parameters
 frame = 100  # Replace with the current frame value
-minHoldFrames = 16  # probable minimum held period
-maxHoldFrames = 24  # maximum held period before cycling
-reseedFrames = 9    # inner mod cycle timing
-offsetInner = -41   # offsets the inner frame
-offsetOuter = 23    # offsets the outer frame
+holdMin = 16  # probable minimum held period
+holdMax = 24  # maximum held period before cycling
+period = 9    # inner mod cycle timing
+periodOffset = -41  # offsets the sampling anchor frame
+holdOffset = 23    # offsets the held coordinate frame
+valueSeedOffset = 0  # decorrelates the hashed output
 use_final_random = True # Set to False to bypass final randomization
 
 # # Call the FPS-R:SM function
-# randVal = fpsr_sm_base(frame, minHoldFrames, maxHoldFrames, reseedFrames, offsetInner, offsetOuter, use_final_random)
+# randVal = fpsr_sm_base(frame, holdMin, holdMax, period, periodOffset, holdOffset, valueSeedOffset, use_final_random)
 # # Another call to fpsr_sm for the previous frame
-# randVal_previous = fpsr_sm_base(frame - 1, minHoldFrames, maxHoldFrames, reseedFrames, offsetInner, offsetOuter, use_final_random)
+# randVal_previous = fpsr_sm_base(frame - 1, holdMin, holdMax, period, periodOffset, holdOffset, valueSeedOffset, use_final_random)
 # # Check if the value has changed
 # changed = 1 if randVal != randVal_previous else 0
 
@@ -469,7 +468,9 @@ FPS-R: Toggled Modulo (TM)
 """
 
 # [PORT UPDATE] Renamed to fpsr_tm_base to match C reference
-def fpsr_tm_base(frame, periodA, periodB, periodSwitch, seedInner, seedOuter, finalRandSwitch=True):
+def fpsr_tm_base(frame: int, periodA: int, periodB: int, periodSwitch: int,
+                 periodSwitchOffset: int, periodAOffset: int, periodBOffset: int,
+                 valueSeedOffset: int = 0, finalRandSwitch: bool = True) -> float:
     """
     Generates a persistent value that holds for a rhythmically toggled duration.
     This function uses a deterministic switch to toggle the hold duration
@@ -481,8 +482,10 @@ def fpsr_tm_base(frame, periodA, periodB, periodSwitch, seedInner, seedOuter, fi
         periodA (int): The first hold duration (in frames).
         periodB (int): The second hold duration (in frames).
         periodSwitch (int): The fixed interval at which the hold duration is toggled.
-        seedInner (int): An offset for the toggle clock to de-sync it from the main clock.
-        seedOuter (int): An offset for the main clock to create unique output sequences.
+        periodSwitchOffset (int): An offset for the toggle clock to de-sync it from the main clock.
+        periodAOffset (int): Phase offset applied to the coordinate frame when period A is active.
+        periodBOffset (int): Phase offset applied to the coordinate frame when period B is active.
+        valueSeedOffset (int): An offset for the hashing seed to decorrelate output values.
         finalRandSwitch (bool): A flag to enable/disable the final randomisation step.
 
     Returns:
@@ -493,30 +496,26 @@ def fpsr_tm_base(frame, periodA, periodB, periodSwitch, seedInner, seedOuter, fi
     if periodSwitch < 1:
         periodSwitch = 1  # Prevent division by zero.
 
-    # The "inner clock" is offset by seedInner to de-correlate it from the main frame.
-    inner_clock_frame = int(seedInner + frame)
-    
-    # Use floor-based modulo for cross-language consistency with the C helper.
-    r = i64_floor_mod(inner_clock_frame, int(periodSwitch))
+    # The switch frame is offset by periodSwitchOffset to de-correlate toggle phase.
+    switch_frame = int(periodSwitchOffset + frame)
+    r = i64_floor_mod(switch_frame, int(periodSwitch))
 
     # Toggle threshold at exactly half the period using integer math (no FP rounding).
-    holdDuration = periodA if (2 * r) < periodSwitch else periodB
+    is_period_a = (2 * r) < periodSwitch
+    holdDuration = periodA if is_period_a else periodB
+    holdOffset = periodAOffset if is_period_a else periodBOffset
 
     if holdDuration < 1:
         holdDuration = 1  # Prevent division by zero.
 
     # --- 2. Generate the stable integer "state" for the hold period ---
-    outer_clock_frame = int(seedOuter + frame)
+    outer_clock_frame = int(holdOffset + frame)
     held_integer_state = i64_align_down(outer_clock_frame, int(holdDuration))
 
     # --- 3. Use the stable state as a seed for the final random value (or bypass) ---
     if finalRandSwitch:
-        # [PORT UPDATE] Match the canonical C implementation.
-        # The C version directly uses the 64-bit 'held_integer_state' as the
-        # seed. The previous Python version multiplied this by 100,000.
-        # This update removes that multiplication to align with the C reference.
-        # portable_rand_u64 will handle casting to uint64 internally.
-        fpsr_output = portable_rand_u64(held_integer_state)
+        seed = _to_uint64(int(held_integer_state) + int(valueSeedOffset))
+        fpsr_output = portable_rand_u64(seed)
     else:
         fpsr_output = float(held_integer_state)
     
@@ -528,14 +527,16 @@ frame = 100  # Replace with the current frame value
 period_A = 10  # The first hold duration
 period_B = 25  # The second hold duration
 switch_duration = 30  # The toggle happens every 30 frames
-offset_inner = 15  # offsets the inner (toggle) clock
-offset_outer = 0  # offsets the outer (hold) clock
+period_switch_offset = 15  # offsets the switch (toggle) clock
+period_a_offset = 0  # offsets the hold coordinate clock when in period A
+period_b_offset = 0  # offsets the hold coordinate clock when in period B
+value_seed_offset = 0  # decorrelates the hashed output
 use_final_random = True  # Set to False to bypass final randomization
 
 # # Call the FPS-R:TM function
-# randVal = fpsr_tm_base(frame, period_A, period_B, switch_duration, offset_inner, offset_outer, use_final_random)
+# randVal = fpsr_tm_base(frame, period_A, period_B, switch_duration, period_switch_offset, period_a_offset, period_b_offset, value_seed_offset, use_final_random)
 # # Another call to fpsr_tm for the previous frame
-# randVal_previous = fpsr_tm_base(frame - 1, period_A, period_B, switch_duration, offset_inner, offset_outer, use_final_random)
+# randVal = fpsr_tm_base(frame - 1, period_A, period_B, switch_duration, period_switch_offset, period_a_offset, period_b_offset, value_seed_offset, use_final_random)
 # # Check if the value has changed
 # changed = 1 if randVal != randVal_previous else 0
 
@@ -546,16 +547,26 @@ use_final_random = True  # Set to False to bypass final randomization
 
 # end of fpsr_tm function
 
-
-
 """
 -------------------------------
 FPS-R: Quantised Switching (QS)
 -------------------------------
 """
 
-def fpsr_qs_base(frame, baseWaveFreq, stream2FreqMult, quantLevelsMinMax, streamsOffset, quantOffsets,
-                 streamSwitchDur, stream1QuantDur, stream2QuantDur, finalRandSwitch=True, wavetable=None):
+def fpsr_qs_base(
+    frame: int,
+    baseWaveFreq: float,
+    stream2FreqMult: float,
+    quantLevelsMinMax: list[int],
+    streamsOffset: list[int],
+    quantOffsets: list[int],
+    streamSwitchDur: int,
+    stream1QuantDur: int,
+    stream2QuantDur: int,
+    valueSeedOffset: int = 0,
+    finalRandSwitch: bool = True,
+    wavetable: object = None
+) -> float:
     """
     Generates a flickering, quantised value by switching between two sine wave streams.
     For each stream, a new random quantisation level is chosen from within the [min, max] 
@@ -572,6 +583,7 @@ def fpsr_qs_base(frame, baseWaveFreq, stream2FreqMult, quantLevelsMinMax, stream
         streamSwitchDur (int): The number of frames after which the streams switch.
         stream1QuantDur (int): The duration for which stream 1's random quantisation level is held.
         stream2QuantDur (int): The duration for which stream 2's random quantisation level is held.
+        valueSeedOffset (int): An offset for the hashing seed to decorrelate output values.
         finalRandSwitch (bool): A flag to enable/disable the final randomisation step.
         wavetable (FPSR_Wavetable|list|None): Optional custom wavetable (None = default unipolar sine).
 
@@ -637,8 +649,8 @@ def fpsr_qs_base(frame, baseWaveFreq, stream2FreqMult, quantLevelsMinMax, stream
 
     # --- 4. Hash the final output to create a random-looking value (or bypass) ---
     if finalRandSwitch:
-        hashed_int = math.floor(active_stream_val * 1000000.0)
-        fpsr_output = portable_rand_u64(hashed_int)
+        final_seed = _to_uint64(int(math.floor(active_stream_val * 1000000000.0)) + int(valueSeedOffset))
+        fpsr_output = portable_rand_u64(final_seed)
     else:
         fpsr_output = active_stream_val
         
@@ -655,18 +667,19 @@ quantOffsets = [10, 81] # Offset for the random quantisation selection
 streamSwitchDur = 24  # Duration for switching streams in frames
 stream1QuantDur = 16  # Duration for the first stream's quantisation switch cycle in frames
 stream2QuantDur = 20  # Duration for the second stream's quantisation switch cycle in frames
+valueSeedOffset = 0  # decorrelates the hashed output
 use_final_random = True # Set to False to bypass final randomization
 
 # # Call the FPS-R:QS function
-# randVal = fpsr_qs(
+# randVal = fpsr_qs_base(
 #     frame, baseWaveFreq, stream2freqMult, quantLevelsMinMax, 
-#     streamsOffset, quantOffsets, streamSwitchDur, stream1QuantDur, stream2QuantDur, use_final_random
+#     streamsOffset, quantOffsets, streamSwitchDur, stream1QuantDur, stream2QuantDur, valueSeedOffset, use_final_random
 # )
 
-# # Another call to fpsr_qs for the previous frame
-# randVal_previous = fpsr_qs(
-#     frame - 1, baseWaveFreq, stream2freqMult, quantLevelsMinMax, 
-#     streamsOffset, quantOffsets, streamSwitchDur, stream1QuantDur, stream2QuantDur, use_final_random
+# # Call the FPS-R:QS function
+# randVal = fpsr_qs_base(
+#     frame-1, baseWaveFreq, stream2freqMult, quantLevelsMinMax, 
+#     streamsOffset, quantOffsets, streamSwitchDur, stream1QuantDur, stream2QuantDur, valueSeedOffset, use_final_random
 # )
 # # Check if the value has changed
 # changed = 1 if randVal != randVal_previous else 0
@@ -941,23 +954,23 @@ if __name__ == "__main__":
             # [PORT UPDATE] Parameters now match the new C main() function
             # --------------------------------------------------------------------------
             # Parameters
-            minHoldFrames = 7  # probable minimum held period
-            maxHoldFrames = 9  # maximum held period before cycling
-            reseedFrames = 6    # inner mod cycle timing
-            offsetInner = -41   # offsets the inner frame
-            offsetOuter = 23    # offsets the outer frame
+            holdMin = 7         # probable minimum held period
+            holdMax = 9         # maximum held period before cycling
+            period = 6          # inner mod cycle timing
+            periodOffset = -41  # offsets the inner frame
+            holdOffset = 23     # offsets the outer frame
+            valueSeedOffset = 0 # hash seed offset
             finalRandSwitch = 1 # 1 to apply the final randomisation step, 0 to skip it
             
             # Call the FPS-R:SM function        
             # call to fpsr_sm for the current frame
-            # [PORT UPDATE] Calling renamed function fpsr_sm_base
             randVal = float(fpsr_sm_base(
-                int(frame), int(minHoldFrames), int(maxHoldFrames), 
-                int(reseedFrames), int(offsetInner), int(offsetOuter), bool(finalRandSwitch)))
+                int(frame), int(holdMin), int(holdMax), 
+                int(period), int(periodOffset), int(holdOffset), int(valueSeedOffset), bool(finalRandSwitch)))
             # another call to fpsr_sm for the previous frame
             randVal_previous = float(fpsr_sm_base(
-                int(frame - 1), int(minHoldFrames), int(maxHoldFrames), 
-                int(reseedFrames), int(offsetInner), int(offsetOuter), bool(finalRandSwitch)))
+                int(frame - 1), int(holdMin), int(holdMax), 
+                int(period), int(periodOffset), int(holdOffset), int(valueSeedOffset), bool(finalRandSwitch)))
             changed = 0
             if randVal != randVal_previous:
                 changed = 1  # value has changed from the previous frame
@@ -968,23 +981,26 @@ if __name__ == "__main__":
             # [PORT UPDATE] Parameters now match the new C main() function
             # --------------------------------------------------------------------------
             # Parameters
-            period_A = 8         # The first hold duration
-            period_B = 5         # The second hold duration
-            periodSwitch = 6      # The toggle happens every 30 frames
-            offset_inner = 15      # offsets the inner (toggle) clock
-            offset_outer = 0      # offsets the outer (hold) clock
-            final_rand_switch = 1 # 1 to apply the final randomisation step, 0 to skip it
+            period_A = 8               # The first hold duration
+            period_B = 5               # The second hold duration
+            periodSwitch = 6           # The toggle happens every 6 frames
+            periodSwitchOffset = 15    # offsets the inner (toggle) clock
+            periodAOffset = 0          # hold clock offset for period A
+            periodBOffset = 0          # hold clock offset for period B
+            valueSeedOffset = 0        # hash seed offset
+            final_rand_switch = 1      # 1 to apply the final randomisation step, 0 to skip it
             
             # Call the FPS-R:TM function
-            # [PORT UPDATE] Calling renamed function fpsr_tm_base
             # call to fpsr_tm for the current frame
             randVal = float(fpsr_tm_base(
                 int(frame), int(period_A), int(period_B), 
-                int(periodSwitch), int(offset_inner), int(offset_outer), bool(final_rand_switch)))
+                int(periodSwitch), int(periodSwitchOffset), int(periodAOffset), int(periodBOffset),
+                int(valueSeedOffset), bool(final_rand_switch)))
             # another call to fpsr_tm for the previous frame
             randVal_previous = float(fpsr_tm_base(
                 int(frame - 1), int(period_A), int(period_B), 
-                int(periodSwitch), int(offset_inner), int(offset_outer), bool(final_rand_switch)))
+                int(periodSwitch), int(periodSwitchOffset), int(periodAOffset), int(periodBOffset),
+                int(valueSeedOffset), bool(final_rand_switch)))
             changed = 0
             if randVal != randVal_previous:
                 changed = 1  # value has changed from the previous frame
@@ -1003,6 +1019,7 @@ if __name__ == "__main__":
             streamSwitchDur = 8 # Duration for switching streams in frames
             stream1QuantDur = 10 # Duration for the first stream's quantisation switch cycle in frames
             stream2QuantDur = 13 # Duration for the second stream's quantisation switch cycle in frames
+            valueSeedOffset = 0 # hash seed offset
             finalRandSwitch = 1 # 1 to apply the final randomisation step, 0 to skip it
             wavetable = None # Use default baked sine unipolar table
             
@@ -1010,12 +1027,12 @@ if __name__ == "__main__":
             randVal = float(fpsr_qs_base(
                 int(frame), float(baseWaveFreq), float(stream2freqMult), quantLevelsMinMax, 
                 streamsOffset, quantOffsets, int(streamSwitchDur), int(stream1QuantDur), int(stream2QuantDur), 
-                bool(finalRandSwitch), wavetable))
+                int(valueSeedOffset), bool(finalRandSwitch), wavetable))
             # another call to fpsr_qs_base for the previous frame
             randVal_previous = float(fpsr_qs_base(
                 int(frame - 1), float(baseWaveFreq), float(stream2freqMult), quantLevelsMinMax, 
                 streamsOffset, quantOffsets, int(streamSwitchDur), int(stream1QuantDur), int(stream2QuantDur), 
-                bool(finalRandSwitch), wavetable))
+                int(valueSeedOffset), bool(finalRandSwitch), wavetable))
             changed = 0  # Variable to track if the value has changed
             if randVal != randVal_previous:
                 changed = 1  # Mark as changed if the value has changed from the previous frame
