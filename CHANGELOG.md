@@ -9,6 +9,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 None
 
 ---
+## [3.0.23] - 2026-12-09
+
+> [!WARNING]
+> **BREAKING CHANGE — Jupyter Notebook Analysis Suite Parity, Signature Alignment, and Output Vector Realignment**:
+> - **Signature & Parameter Harmonization (SM, TM, QS, BD)**: The analytical notebook (`fpsr_algoAnalysis.ipynb`) has been fully synchronized with canonical reference conventions (`fpsr_algorithms_wrap.py` and C reference implementations). Base and wrapper function parameter names and positional orderings now follow standard rhythmic/plateau terminology (`holdMin`, `holdMax`, `period`, `periodOffset`, `holdOffset`, `periodSwitchOffset`, `periodAOffset`, `periodBOffset`, etc.), breaking any notebook scripts or user cells relying on legacy positional or keyword arguments.
+> - **Signature Expansion (`valueSeedOffset`)**: `valueSeedOffset` is now formally added across `_base` and `_get_details` signatures for SM, TM, and QS, shifting trailing argument positions (`finalRandSwitch`).
+> - **QS Numeric Output Divergence**: Quantised Switching (`fpsr_qs_base`) aligns its final unipolar hash multiplier from `1000000.0` (1e6) to `1000000000.0` (1e9) and adopts the static 1024-point pre-baked unipolar wavetable (`FPSR_SINE_LUT_1024`), breaking output sequence parity with older notebook outputs while restoring bit-exact cross-platform determinism with canonical C and Python wrappers.
+> - **TM Decoupled Phase Channels**: Toggled Modulo (`fpsr_tm_base` and `fpsr_tm_get_details`) splits the shared outer phase offset into independent `periodAOffset` and `periodBOffset` channels, modifying TM's invocation signature and sequence generation.
+> - **BD Default Parameter Parity**: Aligned `fpsr_bd_get_details` parameter default signatures (`lod = 2`, `max_search_frames = 50`, `seg_block_length = 5`, `varispeed_hold_block_count = -1`) and calibrated `seq_bd` search limits from `100` to `50` frames.
+
+### Changed
+- **Jupyter Notebook Algorithmic Parity (`resources/code/data_analysis/fpsr_algoAnalysis.ipynb`)**:
+  - **Stacked Modulo (SM)**:
+    - Updated `fpsr_sm_base` and `fpsr_sm_get_details` signatures and internal routing to canonical parameter names (`holdMin`, `holdMax`, `period`, `periodOffset`, `holdOffset`, `valueSeedOffset`, `finalRandSwitch`).
+    - Propagated `valueSeedOffset` through recursive LOD change-point probes and HPQ gap seed infill.
+    - Updated sequence generator `seq_sm()` and analysis run cells to reflect updated call sites.
+  - **Toggled Modulo (TM)**:
+    - Replaced shared outer offset with decoupled dual plateau offsets (`periodAOffset`, `periodBOffset`) and integrated `valueSeedOffset` in `fpsr_tm_base` and `fpsr_tm_get_details`.
+    - Updated sequence generator `seq_tm()` and comparative analysis plots.
+  - **Quantised Switching (QS)**:
+    - Embedded static unipolar sine wavetable (`FPSR_SINE_LUT_1024`) and lookup helper (`fpsr_sample_wavetable`), replacing dynamic trigonometric calls.
+    - Upgraded hashing scale factor to `1e9` for bit-level IEEE-754 precision parity.
+    - Added `valueSeedOffset` parameter to `fpsr_qs_base` and `fpsr_qs_get_details`.
+    - Implemented lazy stream evaluation to compute only the selected stream per frame.
+    - Updated `seq_qs()` sequence generation wrapper.
+  - **Bitwise Decode (BD)**:
+    - Restored return type annotations and aligned default parameters for `lod` and `max_search_frames` in `fpsr_bd_get_details` to match `fpsr_algorithms_wrap.py`.
+    - Standardized `max_search_frames` in `seq_bd()` to 50 for consistent search boundary evaluation across all four engines.
+    
 ## [3.0.22] - 2026-12-08
 commit-id: 9f267d4ceee49962d2e442c22666ca433f938eb8
 
