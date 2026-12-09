@@ -280,16 +280,33 @@ function portable_rand_u64(seed) {
 
 // --- Algorithm 1: FPS-R: SM (Stacked Modulo) ---
 function fpsr_sm_base_js(frame, params) {
-    let { minHold, maxHold, reseedInterval, seedInner, seedOuter, finalRandSwitch } = params;
-    frame = BigInt(frame); // Ensure frame is BigInt for base logic
-    if (reseedInterval < 1n) reseedInterval = 1n;
-    const reseed_anchor = (seedInner + frame) - i64_floor_mod(seedInner + frame, reseedInterval);
-    const rand_for_duration = portable_rand_u64(reseed_anchor);
-    let holdDuration = minHold + BigInt(Math.floor(rand_for_duration * Number(maxHold - minHold)));
+    let {
+        holdMin = params.minHold ?? 4n,
+        holdMax = params.maxHold ?? 60n,
+        period = params.reseedInterval ?? 108n,
+        periodOffset = params.seedInner ?? 456n,
+        holdOffset = params.seedOuter ?? 123n,
+        valueSeedOffset = 0n,
+        finalRandSwitch = 1
+    } = params;
+
+    frame = BigInt(frame);
+    holdMin = BigInt(holdMin);
+    holdMax = BigInt(holdMax);
+    period = BigInt(period);
+    periodOffset = BigInt(periodOffset);
+    holdOffset = BigInt(holdOffset);
+    valueSeedOffset = BigInt(valueSeedOffset);
+
+    if (period < 1n) period = 1n;
+    const sample_anchor = (periodOffset + frame) - i64_floor_mod(frame, period);
+    const rand_for_duration = portable_rand_u64(BigInt.asUintN(64, sample_anchor));
+    let holdDuration = holdMin + BigInt(Math.floor(rand_for_duration * Number(holdMax - holdMin)));
     if (holdDuration < 1n) holdDuration = 1n;
-    const held_integer_state = i64_align_down((seedOuter + frame), holdDuration);
+    const held_integer_state = i64_align_down(holdOffset + frame, holdDuration);
+
     if (finalRandSwitch) {
-        const seed = BigInt.asUintN(64, held_integer_state);
+        const seed = BigInt.asUintN(64, held_integer_state + valueSeedOffset);
         return portable_rand_u64(seed);
     } else {
         return Number(held_integer_state);
@@ -298,17 +315,40 @@ function fpsr_sm_base_js(frame, params) {
 
 // --- Algorithm 2: FPS-R: TM (Toggle Modulo) ---
 function fpsr_tm_base_js(frame, params) {
-    let { periodA, periodB, periodSwitch, seedInner, seedOuter, finalRandSwitch } = params;
+    let {
+        periodA = 10n,
+        periodB = 30n,
+        periodSwitch = 100n,
+        periodSwitchOffset = params.seedInner ?? 0n,
+        periodAOffset = params.seedOuter ?? 0n,
+        periodBOffset = params.seedOuter ?? 0n,
+        valueSeedOffset = 0n,
+        finalRandSwitch = 1
+    } = params;
+
     frame = BigInt(frame);
+    periodA = BigInt(periodA);
+    periodB = BigInt(periodB);
+    periodSwitch = BigInt(periodSwitch);
+    periodSwitchOffset = BigInt(periodSwitchOffset);
+    periodAOffset = BigInt(periodAOffset);
+    periodBOffset = BigInt(periodBOffset);
+    valueSeedOffset = BigInt(valueSeedOffset);
+
     if (periodSwitch < 1n) periodSwitch = 1n;
-    const inner_clock_frame = seedInner + frame;
-    const r = i64_floor_mod(inner_clock_frame, periodSwitch);
-    let holdDuration = (2n * r < periodSwitch) ? periodA : periodB;
+    const switch_frame = periodSwitchOffset + frame;
+    const r = i64_floor_mod(switch_frame, periodSwitch);
+
+    const is_period_a = (2n * r < periodSwitch);
+    let holdDuration = is_period_a ? periodA : periodB;
+    let holdOffset = is_period_a ? periodAOffset : periodBOffset;
     if (holdDuration < 1n) holdDuration = 1n;
-    const outer_clock_frame = seedOuter + frame;
+
+    const outer_clock_frame = holdOffset + frame;
     const held_integer_state = i64_align_down(outer_clock_frame, holdDuration);
+
     if (finalRandSwitch) {
-        const seed = BigInt.asUintN(64, held_integer_state);
+        const seed = BigInt.asUintN(64, held_integer_state + valueSeedOffset);
         return portable_rand_u64(seed);
     } else {
         return Number(held_integer_state);
@@ -319,24 +359,43 @@ function fpsr_tm_base_js(frame, params) {
 function fpsr_qs_base_js(frame, params, wavetable = FPSR_DEFAULT_SINE_WAVETABLE) {
     frame = BigInt(frame);
     let {
-        baseWaveFreq, stream2FreqMult, quantLevelsMinMax, streamsOffset,
-        quantOffsets, streamSwitchDur, stream1QuantDur, stream2QuantDur,
-        finalRandSwitch
+        baseWaveFreq = 0.01,
+        stream2FreqMult = 3.7,
+        quantLevelsMin = (params.quantLevelsMinMax ? params.quantLevelsMinMax[0] : 2n),
+        quantLevelsMax = (params.quantLevelsMinMax ? params.quantLevelsMinMax[1] : 8n),
+        stream1Offset = (params.streamsOffset ? params.streamsOffset[0] : (params.streamOffset1 ?? 0n)),
+        stream2Offset = (params.streamsOffset ? params.streamsOffset[1] : (params.streamOffset2 ?? 0n)),
+        quantOffset1 = (params.quantOffsets ? params.quantOffsets[0] : 0n),
+        quantOffset2 = (params.quantOffsets ? params.quantOffsets[1] : 0n),
+        streamSwitchDur = 100n,
+        stream1QuantDur = 20n,
+        stream2QuantDur = 50n,
+        finalRandSwitch = 1
     } = params;
+
+    baseWaveFreq = Number(baseWaveFreq);
+    stream2FreqMult = Number(stream2FreqMult);
+    quantLevelsMin = BigInt(quantLevelsMin);
+    quantLevelsMax = BigInt(quantLevelsMax);
+    stream1Offset = BigInt(stream1Offset);
+    stream2Offset = BigInt(stream2Offset);
+    quantOffset1 = BigInt(quantOffset1);
+    quantOffset2 = BigInt(quantOffset2);
+    streamSwitchDur = BigInt(streamSwitchDur);
+    stream1QuantDur = BigInt(stream1QuantDur);
+    stream2QuantDur = BigInt(stream2QuantDur);
 
     // --- 1. Set default durations and guards if not provided ---
     if (baseWaveFreq === 0) baseWaveFreq = 0.01;
     if (streamSwitchDur < 1n) streamSwitchDur = 1n;
 
-    // --- 1. Switch between the two streams based on streamSwitchDur ---
+    // Switch between the two streams based on streamSwitchDur
     const r = i64_floor_mod(frame, streamSwitchDur);
     const is_stream1 = (2n * r < streamSwitchDur);
     const selected_stream_idx = is_stream1 ? 0 : 1;
 
     // Calculate common quantization range bounds
-    const quant_min = BigInt(quantLevelsMinMax[0]);
-    const quant_max = BigInt(quantLevelsMinMax[1]);
-    let quant_range = quant_max - quant_min + 1n;
+    let quant_range = quantLevelsMax - quantLevelsMin + 1n;
     if (quant_range < 1n) quant_range = 1n;
 
     let randStreams = [0.0, 0.0];
@@ -347,13 +406,13 @@ function fpsr_qs_base_js(frame, params, wavetable = FPSR_DEFAULT_SINE_WAVETABLE)
         if (stream1QuantDur < 1n) stream1QuantDur = 1n;
 
         // Calculate random quantisation level for stream 1
-        const s1_quant_seed_aligned = i64_align_down(BigInt(quantOffsets[0]) + frame, stream1QuantDur);
+        const s1_quant_seed_aligned = i64_align_down(quantOffset1 + frame, stream1QuantDur);
         const s1_rand_for_quant = portable_rand_u64(s1_quant_seed_aligned);
-        let s1_quant_level = quant_min + BigInt(Math.floor(s1_rand_for_quant * Number(quant_range)));
+        let s1_quant_level = quantLevelsMin + BigInt(Math.floor(s1_rand_for_quant * Number(quant_range)));
         if (s1_quant_level < 1n) s1_quant_level = 1n;
 
         // Generate the quantised wavetable stream
-        const phase1 = (Number(streamsOffset[0]) + Number(frame)) * baseWaveFreq;
+        const phase1 = (Number(stream1Offset) + Number(frame)) * baseWaveFreq;
         const stream1_raw_sine = fpsr_sample_wavetable(phase1, wavetable);
 
         // Direct unipolar quantization [0.0, 1.0]
@@ -364,14 +423,14 @@ function fpsr_qs_base_js(frame, params, wavetable = FPSR_DEFAULT_SINE_WAVETABLE)
         if (stream2QuantDur < 1n) stream2QuantDur = 1n;
 
         // Calculate random quantisation level for stream 2
-        const s2_quant_seed_aligned = i64_align_down(BigInt(quantOffsets[1]) + frame, stream2QuantDur);
+        const s2_quant_seed_aligned = i64_align_down(quantOffset2 + frame, stream2QuantDur);
         const s2_rand_for_quant = portable_rand_u64(s2_quant_seed_aligned);
-        let s2_quant_level = quant_min + BigInt(Math.floor(s2_rand_for_quant * Number(quant_range)));
+        let s2_quant_level = quantLevelsMin + BigInt(Math.floor(s2_rand_for_quant * Number(quant_range)));
         if (s2_quant_level < 1n) s2_quant_level = 1n;
 
         // Generate the quantised wavetable stream
         if (stream2FreqMult <= 0) stream2FreqMult = 3.7;
-        const phase2 = (Number(streamsOffset[1]) + Number(frame)) * baseWaveFreq * stream2FreqMult;
+        const phase2 = (Number(stream2Offset) + Number(frame)) * baseWaveFreq * stream2FreqMult;
         const stream2_raw_sine = fpsr_sample_wavetable(phase2, wavetable);
 
         // Direct unipolar quantization [0.0, 1.0]
@@ -394,7 +453,7 @@ function fpsr_qs_base_js(frame, params, wavetable = FPSR_DEFAULT_SINE_WAVETABLE)
     };
 }
 
-// --- Algorithm 4: FPS-R: BD (Bitstream Distortion) ---
+// --- Algorithm 4: FPS-R: BD (Bitwise Decode) ---
 function u64_circular_left_shift(value, shift) {
     const s = BigInt(shift) % CHUNK_BITS;
     if (s === 0n) return value;
@@ -418,14 +477,29 @@ function get_bit(n, block_size, chunks, num_chunks) {
 function fpsr_bd_base_js(frame, params) {
     frame = BigInt(frame);
     let {
-        blockSize, streamsNumber, streamsOffset, intraOp,
-        dynamicShiftBits, staticShiftAmount, interOp, valueSeedOffset
+        blockSize = 64n,
+        streamsNumber = 4,
+        streamsOffset = 123n,
+        intraOp = "rotl",
+        dynamicShiftBits = 3,
+        staticShiftAmount = 1,
+        interOp = "xor",
+        valueSeedOffset = 0n
     } = params;
+
+    blockSize = BigInt(blockSize);
+    streamsNumber = Number(streamsNumber);
+    streamsOffset = BigInt(streamsOffset);
+    intraOp = String(intraOp);
+    dynamicShiftBits = Number(dynamicShiftBits);
+    staticShiftAmount = BigInt(staticShiftAmount);
+    interOp = String(interOp);
+    valueSeedOffset = BigInt(valueSeedOffset);
 
     if (blockSize <= 0n) blockSize = 1n;
     if (streamsNumber < 1) streamsNumber = 1;
 
-    const sanitized_static_shift = BigInt(staticShiftAmount) & (CHUNK_BITS - 1n);
+    const sanitized_static_shift = staticShiftAmount & (CHUNK_BITS - 1n);
 
     const outer_anchor = i64_align_down(frame, blockSize);
     const num_chunks = (blockSize + (CHUNK_BITS - 1n)) / CHUNK_BITS;
@@ -517,7 +591,7 @@ function fpsr_bd_base_js(frame, params) {
         }
     }
 
-    const final_seed = outer_anchor + last_flip_pos + valueSeedOffset;
+    const final_seed = BigInt.asUintN(64, outer_anchor + last_flip_pos + valueSeedOffset);
     return portable_rand_u64(final_seed);
 }
 
@@ -643,7 +717,7 @@ function fpsr_sm_get_details(appFrame, params, fm, segBlockLength, varispeedHold
         } else {
             // MODE 2: "Telescopic Extension" (Generative Phrase)
             const local_progress = segLen > 0n ? (gap % segLen) : 0n;
-            const gap_params = { ...params, seedInner: splitmix64(master_frame + seg_idx) };
+            const gap_params = { ...params, periodOffset: splitmix64(master_frame + seg_idx) };
             return fpsr_sm_base_js(local_progress, gap_params);
         }
     };
@@ -668,7 +742,7 @@ function fpsr_tm_get_details(appFrame, params, fm, segBlockLength, varispeedHold
         } else {
             // MODE 2: "Telescopic Extension" (Generative Phrase)
             const local_progress = segLen > 0n ? (gap % segLen) : 0n;
-            const gap_params = { ...params, seedInner: splitmix64(master_frame + seg_idx) };
+            const gap_params = { ...params, periodSwitchOffset: splitmix64(master_frame + seg_idx) };
             return fpsr_tm_base_js(local_progress, gap_params);
         }
     };
@@ -694,14 +768,15 @@ function fpsr_qs_get_details(appFrame, params, fm, segBlockLength, varispeedHold
             // MODE 2: "Telescopic Extension" (Generative Phrase)
             const local_progress = segLen > 0n ? (gap % segLen) : 0n;
             const gap_seed = splitmix64(master_frame + seg_idx);
-            const seedPart1 = Number(BigInt.asIntN(32, gap_seed & 0xFFFFFFFFn));
-            const seedPart2 = Number(BigInt.asIntN(32, (gap_seed >> 32n) & 0xFFFFFFFFn));
+            const seedPart1 = BigInt(BigInt.asIntN(32, gap_seed & 0xFFFFFFFFn));
+            const seedPart2 = BigInt(BigInt.asIntN(32, (gap_seed >> 32n) & 0xFFFFFFFFn));
+            const qOff1 = BigInt(params.quantOffset1 ?? (params.quantOffsets ? params.quantOffsets[0] : 0n));
+            const qOff2 = BigInt(params.quantOffset2 ?? (params.quantOffsets ? params.quantOffsets[1] : 0n));
             const gap_params = {
                 ...params,
-                quantOffsets: [
-                    params.quantOffsets[0] + seedPart1,
-                    params.quantOffsets[1] + seedPart2
-                ]
+                quantOffset1: qOff1 + seedPart1,
+                quantOffset2: qOff2 + seedPart2,
+                quantOffsets: [qOff1 + seedPart1, qOff2 + seedPart2]
             };
             return fpsr_qs_base_js(local_progress, gap_params);
         }

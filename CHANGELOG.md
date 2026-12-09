@@ -9,6 +9,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 None
 
 ---
+## [3.0.24] - 2026-12-09
+> [!WARNING]
+> **BREAKING CHANGE — JavaScript Runtime & Web UI Parameter Harmonization with Canonical C Reference**:
+> - **Parameter & Key Renaming (SM, TM, QS, BD)**: The JavaScript core runtime (`fpsr_core_lib.js`), interactive visualizer (`fpsr_visualiser.html`), and fitting utility (`fpsr_fit.html`) have been brought into strict parity with the canonical C wrapper reference (`fpsr_algo_wrap_reference.c`). Object destructuring and parameter keys have been renamed from legacy conventions (`minHold`, `maxHold`, `reseedInterval`, `seedInner`, `seedOuter`) to standard rhythmic and plateau terminology (`holdMin`, `holdMax`, `period`, `periodOffset`, `holdOffset`, `periodSwitchOffset`, `periodAOffset`, `periodBOffset`).
+> - **TM Decoupled Dual Phase Offsets**: Toggled Modulo (TM) parameters and UI controls split the legacy shared outer offset into independent channels (`periodAOffset`, `periodBOffset`), altering TM configuration dictionaries and sequence evaluation.
+> - **Universal `valueSeedOffset` Integration**: Formally added `valueSeedOffset` across SM, TM, and QS parameter dictionaries, UI sliders/inputs, and detail dispatchers, matching BD and the C reference.
+> - **Serialization & Capsule Schema Update**: Config capsules, session ledgers, and preset loaders now serialize and ingest canonical parameter names (retaining backward-compatible fallbacks for legacy capsules).
+
+### Changed
+- **Modular JavaScript Runtime Library (`resources/code/html_javascript/fpsr_core_lib.js`)**:
+  - Aligned parameter destructuring in `fpsr_sm_base_js`, `fpsr_tm_base_js`, `fpsr_qs_base_js`, and `fpsr_bd_base_js` to canonical C names and defaults while maintaining backward-compatible fallbacks for legacy keys.
+  - Updated HPQ continuum telescopic extensions (`fpsr_sm_get_details`, `fpsr_tm_get_details`, `fpsr_qs_get_details`, `fpsr_bd_get_details`) to override canonical phase offsets (`periodOffset`, `periodSwitchOffset`, `quantOffset1`/`quantOffset2`, `valueSeedOffset`) instead of legacy inner/outer seed names.
+- **Interactive Visualizer (`resources/code/html_javascript/fpsr_visualiser.html`)**:
+  - Aligned all control panel labels, slider/input IDs, and tooltips across SM, TM, QS, and BD panels with canonical C naming conventions.
+  - Updated `updateParams()` to ingest canonical keys and types (`BigInt`/`Number`) directly into `globalParams`.
+  - Refactored random seed generation and defaults reset handlers to target new element IDs (`sm_periodOffset`, `sm_holdOffset`, `tm_periodSwitchOffset`, `tm_periodAOffset`, `tm_periodBOffset`, etc.).
+  - Updated `getSerializedEngineParams` and `applyCapsuleToUI` to export and deserialize canonical parameter keys while providing backward-compatible fallbacks for legacy capsule payloads.
+- **Fit Explorer (`resources/code/html_javascript/fpsr_fit.html`)**:
+  - Synchronized SM, TM, QS, and BD HTML control panels, input IDs, and labels with the visualizer and C reference.
+  - Updated `readParams()` to build parameter objects adhering to canonical C taxonomy.
+  - Aligned random seed generator (`newSeedsButton`), sample generator (`sampleBtn`), and input event listener registry (`PANEL_INPUTS`) to canonical parameter IDs.
+
 ## [3.0.23] - 2026-12-09
 commit-id: 6049302ec0ae5822b614292e1c360d4fa3e38c71
 
