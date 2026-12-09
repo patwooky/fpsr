@@ -10,6 +10,8 @@ None
 
 ---
 ## [3.0.24] - 2026-12-09
+commit-id: 7a824673f956a04d4fcc146cbc0bd905f1718301
+
 > [!WARNING]
 > **BREAKING CHANGE — JavaScript Runtime & Web UI Parameter Harmonization with Canonical C Reference**:
 > - **Parameter & Key Renaming (SM, TM, QS, BD)**: The JavaScript core runtime (`fpsr_core_lib.js`), interactive visualizer (`fpsr_visualiser.html`), and fitting utility (`fpsr_fit.html`) have been brought into strict parity with the canonical C wrapper reference (`fpsr_algo_wrap_reference.c`). Object destructuring and parameter keys have been renamed from legacy conventions (`minHold`, `maxHold`, `reseedInterval`, `seedInner`, `seedOuter`) to standard rhythmic and plateau terminology (`holdMin`, `holdMax`, `period`, `periodOffset`, `holdOffset`, `periodSwitchOffset`, `periodAOffset`, `periodBOffset`).
