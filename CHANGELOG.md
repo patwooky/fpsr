@@ -10,6 +10,7 @@ None
 
 ---
 ## [3.0.25] - 2026-12-10
+commit-id: f8143f57c204bbef9890c63fc77f090416b155f2
 
 > [!WARNING]
 > **BREAKING CHANGE — Architectural Harmonization, Multi-Stream Expansion & Enum-Driven Phrasing**:
