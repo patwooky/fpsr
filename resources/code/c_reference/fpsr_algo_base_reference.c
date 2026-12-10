@@ -268,6 +268,18 @@ static const FPSR_Wavetable FPSR_DEFAULT_SINE_WAVETABLE = {
 };
 
 // ============================================================================
+// Inter-Stream Operation Modes (Shared Architecture for QS and BD)
+// ============================================================================
+typedef enum {
+    FPSR_INTER_SWITCH   = 0, // Time-Division Multiplexing: switch active stream via macroPeriod (O(1))
+    FPSR_INTER_ADD_WRAP = 1, // Modulo Addition: sum all streams and wrap fractional part [0.0, 1.0)
+    FPSR_INTER_AVERAGE  = 2, // Polyphonic Average: mean of all streams (normalized polyphony)
+    FPSR_INTER_RING_MOD = 3, // Bipolar Ring Modulation: zero-centered 4-quadrant product (no level decay)
+    FPSR_INTER_MIN      = 4, // Analog AND: minimum envelope across streams
+    FPSR_INTER_MAX      = 5  // Analog OR: maximum envelope across streams
+} FPSR_InterOp;
+
+// ============================================================================
 // CUSTOM WAVETABLE EXTENSION (Developer Drop-in Zone)
 // Set FPSR_CUSTOM_LUT_SIZE to any power-of-2 (e.g. 256, 512, 1024, 2048, 4096)
 // Map 1 full normalized cycle [0.0, 1.0) into the range [0.0, 1.0].
@@ -508,103 +520,297 @@ double fpsr_tm_base(
 /******************************************************************************/
 
 /**
- * @brief Generates a quantized sine-based persistent random value using two streams.
- * @details This function creates two sine wave streams with configurable frequencies
- * and offsets. For each stream, a new random quantisation level is chosen 
- * from within the [min, max] range at a set interval, and the output alternates
- * between the two streams based on a defined switch duration. The final output can
- * optionally be further randomized.
+ * @brief Generates a persistent pseudo-random value by quantising, switching, or compositing across N procedurally generated wave streams.
+ * @details This function generalizes Quantised Switching to an arbitrary number of streams (streamsNumber >= 1).
+ * It preserves complete statelesness (0 heap or stack allocations) by procedurally deriving each stream's 
+ * frequency multiplier, phase offset, and quantisation duration on-the-fly using deterministic 64-bit hashing.
+ * 
+ * The algorithm executes in four conceptual stages:
+ * 
+ * 1. Stream Routing / Inter-Stream Operation (`inter_op`):
+ *    - Mode 0 (FPSR_INTER_SWITCH): Time-Division Multiplexing. Timeline is partitioned into intervals
+ *      of `macroPeriod` frames (shifted by `macroPeriodOffset`). An active stream index k is selected:
+ *      k = floor_mod(floor((frame + macroPeriodOffset) / macroPeriod), streamsNumber).
+ *      Only that single active stream is evaluated (O(1) execution time).
+ *    - Modes 1-5 (Compositing Modes): Evaluates all N streams in CPU registers without array allocation,
+ *      combining their quantized states:
+ *        * FPSR_INTER_ADD_WRAP (1): Wavefolded modulo sum ((sum) - floor(sum)).
+ *        * FPSR_INTER_AVERAGE  (2): Normalized arithmetic mean (polyphonic superposition).
+ *        * FPSR_INTER_RING_MOD (3): 4-quadrant bipolar ring modulation centered at 0.5 (avoids level decay).
+ *        * FPSR_INTER_MIN      (4): Analog AND / envelope intersection.
+ *        * FPSR_INTER_MAX      (5): Analog OR / envelope union.
+ * 
+ * 2. On-the-Fly Procedural Stream Synthesis:
+ *    For each evaluated stream k, its properties are synthesized directly in CPU registers via SplitMix64:
+ *    - Frequency Multiplier: Sampled within [freqMultMin, freqMultMax] using `freqSeed`.
+ *    - Phase Offset: Scaled by `streamsBaseOffset` plus a deterministic jitter within [0, phaseOffsetJitter] using `phaseSeed`.
+ *    - Quantisation Duration: Sampled within [quantDurMin, quantDurMax] using `durSeed`.
+ * 
+ * 3. Wavetable Sampling and Plateau Quantisation:
+ *    The stream's quantisation plateau seed is aligned to its derived duration (`quantDur`).
+ *    A random integer quantisation level in [quantLevelMin, quantLevelMax] is evaluated for that plateau.
+ *    The continuous unipolar carrier waveform is sampled from the wavetable at the derived frequency and phase,
+ *    then quantized into discrete levels: floor(raw_val * levels) / levels.
+ * 
+ * 4. Output Decorrelation / Spatial Hashing:
+ *    If `finalRandSwitch` is enabled (1), the quantised floating-point plateau is hashed via SplitMix64
+ *    and decorrelated by `valueSeedOffset` to produce a uniformly distributed double in [0.0, 1.0).
+ *    If disabled (0), the raw unipolar quantised step [0.0, 1.0] is returned directly.
  *
- * int64_t frame: The current frame or time input.
- * double baseWaveFreq: The base frequency for the sine waves.
- * double stream2FreqMult: A multiplier for the second stream's frequency.
- * const int quantLevelsMinMax[2]: An array defining the minimum and maximum quantization levels.
- * const int streamsOffset[2]: An array defining the phase offsets for each sine stream.
- * const int quantOffsets[2]: An array defining the quantization seed offsets for each stream.
- * int64_t streamSwitchDur: The duration (in frames) before switching between streams.
- * int64_t stream1QuantDur: The quantization duration (in frames) for stream 1.
- * int64_t stream2QuantDur: The quantization duration (in frames) for stream 2.
- * int64_t valueSeedOffset: An offset for the hashing seed to decorrelate output values.
- * finalRandSwitch: A flag that can turn off the final randomisation step.
- * int finalRandSwitch: A flag that can turn off the final randomisation step.
- * const FPSR_Wavetable* wavetable: Optional wavetable (pass NULL to use default sine).
+ * int64_t frame: The current frame or time input coordinate.
+ * int streamsNumber: Number of parallel virtual streams to evaluate (clamped to >= 1).
+ * int inter_op: Inter-stream operation (0=SWITCH, 1=ADD_WRAP, 2=AVERAGE, 3=RING_MOD, 4=MIN, 5=MAX).
+ * int64_t macroPeriod: Switch interval in frames (used when inter_op == FPSR_INTER_SWITCH).
+ * int64_t macroPeriodOffset: Master switch phase offset (used when inter_op == FPSR_INTER_SWITCH).
+ * double baseWaveFreq: The master carrier frequency in cycles per frame (e.g. 0.01).
+ * double freqMultMin: Minimum frequency multiplier for stream decorrelation.
+ * double freqMultMax: Maximum frequency multiplier for stream decorrelation.
+ * int64_t streamsBaseOffset: Linear phase step added per stream index (k * streamsBaseOffset).
+ * int64_t phaseOffsetJitter: Maximum pseudo-random phase jitter frames added to the stream phase.
+ * int64_t quantDurMin: Minimum plateau duration (in frames) for discrete step holds.
+ * int64_t quantDurMax: Maximum plateau duration (in frames) for discrete step holds.
+ * int quantLevelMin: Minimum number of quantization steps (clamped to >= 1).
+ * int quantLevelMax: Maximum number of quantization steps (must be >= quantLevelMin).
+ * int64_t freqSeed: Seed used to procedurally decorrelate stream frequency multipliers.
+ * int64_t phaseSeed: Seed used to procedurally decorrelate stream phase offsets.
+ * int64_t durSeed: Seed used to procedurally decorrelate stream quantization durations.
+ * int64_t valueSeedOffset: An offset for the final output hashing seed to decorrelate values.
+ * int finalRandSwitch: A flag to toggle between raw quantized waveform (0) or hashed random output (1).
+ * const FPSR_Wavetable* wavetable: Optional wavetable descriptor (pass NULL to use default sine).
  * 
  * @return 
- * when finalRandSwitch is 0: The raw value of the currently active quantized sine stream (unipolar [0.0, 1.0]).
+ * when finalRandSwitch is 0: The raw quantized waveform value [0.0, 1.0].
  * when finalRandSwitch is 1: A pseudo-random float value between 0.0 and 1.0 that holds for the quantized duration.
  */
-double fpsr_qs(
-    int64_t frame, double baseWaveFreq, double stream2FreqMult,
-    const int quantLevelsMinMax[2], const int streamsOffset[2], const int quantOffsets[2],
-    int64_t streamSwitchDur, int64_t stream1QuantDur, int64_t stream2QuantDur,
-    int64_t valueSeedOffset, int finalRandSwitch, const FPSR_Wavetable* wavetable)
+double fpsr_qs_base(
+    int64_t frame,
+    int streamsNumber,
+    int inter_op,
+    int64_t macroPeriod,
+    int64_t macroPeriodOffset,
+    double baseWaveFreq,
+    double freqMultMin,
+    double freqMultMax,
+    int64_t streamsBaseOffset,
+    int64_t phaseOffsetJitter,
+    int64_t quantDurMin,
+    int64_t quantDurMax,
+    int quantLevelMin,
+    int quantLevelMax,
+    int64_t freqSeed,
+    int64_t phaseSeed,
+    int64_t durSeed,
+    int64_t valueSeedOffset,
+    int finalRandSwitch,
+    const FPSR_Wavetable* wavetable)
 {
-    // Default fallback to canonical sine table if NULL
-    const FPSR_Wavetable* wt = (wavetable != NULL) ? wavetable : &FPSR_DEFAULT_SINE_WAVETABLE;
+    // =========================================================================
+    // Comprehensive Guard Clauses and Input Sanitization
+    // =========================================================================
 
-    if (streamSwitchDur < 1) { streamSwitchDur = 1; }
+    // 1. Wavetable pointer validation: fallback to canonical sine LUT if null or invalid
+    const FPSR_Wavetable* wt = (wavetable != NULL && wavetable->data != NULL && wavetable->size > 0)
+                               ? wavetable
+                               : &FPSR_DEFAULT_SINE_WAVETABLE;
 
-    // --- 1. Switch between the two streams based on streamSwitchDur ---
-    int64_t r = i64_floor_mod(frame, streamSwitchDur);
-    int is_stream1 = (2 * r < streamSwitchDur);
+    // 2. Stream & period counts: prevent division-by-zero or zero/negative loops
+    if (streamsNumber < 1) { streamsNumber = 1; }
+    if (macroPeriod < 1)   { macroPeriod = 1; }
 
-    // Calculate common quantization range bounds
-    int64_t quant_min = (int64_t)quantLevelsMinMax[0];
-    int64_t quant_max = (int64_t)quantLevelsMinMax[1];
-    int64_t quant_range = quant_max - quant_min + 1;
-
-    double active_stream_val;
-
-    if (is_stream1) {
-        if (stream1QuantDur < 1) { stream1QuantDur = 1; }
-
-        // --- 2. Calculate random quantisation levels for each stream ---
-        // --- Stream 1 Quant Level ---
-        int64_t s1_quant_seed_aligned = i64_align_down((int64_t)quantOffsets[0] + frame, stream1QuantDur);
-        double s1_rand_for_quant = portable_rand_u64((uint64_t)s1_quant_seed_aligned);
-        int64_t s1_quant_level = quant_min + (int64_t)floor(s1_rand_for_quant * (double)quant_range);
-        if (s1_quant_level < 1) { s1_quant_level = 1; }
-
-        // --- 3. Generate the quantised sine wave stream ---
-        // Phase expressed in cycles [0.0, 1.0)
-        double phase1 = ((double)streamsOffset[0] + (double)frame) * baseWaveFreq;
-        double stream1_raw_sine = fpsr_sample_wavetable(phase1, wt);
-
-        // Direct quantization: samples are already unipolar [0.0, 1.0]
-        double stream1 = floor(stream1_raw_sine * (double)s1_quant_level) / (double)s1_quant_level;
-        active_stream_val = stream1;
-    } else {
-        if (stream2QuantDur < 1) { stream2QuantDur = 1; }
-
-        // --- 2. Calculate random quantisation levels for each stream ---
-        // --- Stream 2 Quant Level ---
-        int64_t s2_quant_seed_aligned = i64_align_down((int64_t)quantOffsets[1] + frame, stream2QuantDur);
-        double s2_rand_for_quant = portable_rand_u64((uint64_t)s2_quant_seed_aligned);
-        int64_t s2_quant_level = quant_min + (int64_t)floor(s2_rand_for_quant * (double)quant_range);
-        if (s2_quant_level < 1) { s2_quant_level = 1; }
-
-        // --- 3. Generate the quantised sine wave stream ---
-        if (stream2FreqMult <= 0) { stream2FreqMult = 3.7; }
-
-        // Phase expressed in cycles [0.0, 1.0)
-        double phase2 = ((double)streamsOffset[1] + (double)frame) * baseWaveFreq * stream2FreqMult;
-        double stream2_raw_sine = fpsr_sample_wavetable(phase2, wt);
-
-        // Direct quantization: samples are already unipolar [0.0, 1.0]
-        double stream2 = floor(stream2_raw_sine * (double)s2_quant_level) / (double)s2_quant_level;
-        active_stream_val = stream2;
+    // 3. Inter-stream operation mode: normalize out-of-range enums to SWITCH (mode 0)
+    if (inter_op < FPSR_INTER_SWITCH || inter_op > FPSR_INTER_MAX) {
+        inter_op = FPSR_INTER_SWITCH;
     }
 
-    // --- 4. Hash the final output or bypass ---
-    double fpsr_output;
+    // 4. Frequency Multipliers: swap inverted range so spread is preserved, clamp negatives
+    if (freqMultMax < freqMultMin) {
+        double temp_freq = freqMultMin;
+        freqMultMin = freqMultMax;
+        freqMultMax = temp_freq;
+    }
+    if (freqMultMin < 0.0) { freqMultMin = 0.0; }
+    if (freqMultMax < 0.0) { freqMultMax = 0.0; }
+
+    // 5. Quantisation Duration: swap inverted range, enforce minimum duration of 1 frame
+    if (quantDurMax < quantDurMin) {
+        int64_t temp_dur = quantDurMin;
+        quantDurMin = quantDurMax;
+        quantDurMax = temp_dur;
+    }
+    if (quantDurMin < 1) { quantDurMin = 1; }
+    if (quantDurMax < 1) { quantDurMax = 1; }
+
+    // 6. Quantisation Levels: swap inverted range, enforce minimum discrete step of 1
+    if (quantLevelMax < quantLevelMin) {
+        int temp_lvl = quantLevelMin;
+        quantLevelMin = quantLevelMax;
+        quantLevelMax = temp_lvl;
+    }
+    if (quantLevelMin < 1) { quantLevelMin = 1; }
+    if (quantLevelMax < 1) { quantLevelMax = 1; }
+
+    // 7. Phase Jitter: treat negative radius as absolute; guard against INT64_MAX overflow
+    if (phaseOffsetJitter < 0) { 
+        phaseOffsetJitter = (phaseOffsetJitter == INT64_MIN) ? INT64_MAX : -phaseOffsetJitter; 
+    }
+    if (phaseOffsetJitter > (INT64_MAX - 1) / 2) {
+        phaseOffsetJitter = (INT64_MAX - 1) / 2;
+    }
+
+    // 8. Safe range derivations with integer overflow protection
+    int64_t dur_range = quantDurMax - quantDurMin + 1;
+    if (dur_range < 1) { dur_range = 1; }
+
+    int64_t level_range = (int64_t)quantLevelMax - (int64_t)quantLevelMin + 1;
+    if (level_range < 1) { level_range = 1; }
+
+    // =========================================================================
+    // BRANCH A: Fast-Path Time-Division Switching Mode (inter_op == 0)
+    // =========================================================================
+    // Only the single active stream 'k' is evaluated. Pure O(1) stateless compute.
+    if (inter_op == FPSR_INTER_SWITCH) {
+        int64_t switched_frame = frame + macroPeriodOffset;
+        int64_t macro_cycle_idx;
+        if (switched_frame >= 0) {
+            macro_cycle_idx = switched_frame / macroPeriod;
+        } else {
+            macro_cycle_idx = (switched_frame - (macroPeriod - 1)) / macroPeriod;
+        }
+        int64_t k = i64_floor_mod(macro_cycle_idx, (int64_t)streamsNumber);
+        uint64_t k_salt = splitmix64((uint64_t)k);
+
+        // Procedural stream properties
+        double freq_rand = portable_rand_u64((uint64_t)freqSeed ^ k_salt);
+        double active_freq_mult = freqMultMin + freq_rand * (freqMultMax - freqMultMin);
+
+        double phase_rand = portable_rand_u64((uint64_t)phaseSeed ^ k_salt);
+        // phaseOffsetJitter specifies the half-window: [-phaseOffsetJitter, +phaseOffsetJitter]
+        int64_t jitter_range = (2 * phaseOffsetJitter) + 1;
+        int64_t active_phase_jitter = (int64_t)floor(phase_rand * (double)jitter_range) - phaseOffsetJitter;
+        int64_t active_phase_offset = (k * streamsBaseOffset) + active_phase_jitter;
+        
+        double dur_rand = portable_rand_u64((uint64_t)durSeed ^ k_salt);
+        int64_t active_quant_dur = quantDurMin + (int64_t)floor(dur_rand * (double)dur_range);
+        if (active_quant_dur < 1) { active_quant_dur = 1; }
+
+        // Plateau anchor and quantisation levels
+        int64_t quant_plateau_anchor = i64_align_down(frame + active_phase_offset, active_quant_dur);
+        uint64_t quant_seed = (uint64_t)quant_plateau_anchor ^ (k_salt * 0x9E3779B97F4A7C15ULL);
+        double rand_for_quant_level = portable_rand_u64(quant_seed);
+
+        int64_t active_quant_level = (int64_t)quantLevelMin + (int64_t)floor(rand_for_quant_level * (double)level_range);
+        if (active_quant_level < 1) { active_quant_level = 1; }
+
+        // Wavetable sample & discrete step hold
+        double phase = ((double)active_phase_offset + (double)frame) * baseWaveFreq * active_freq_mult;
+        double raw_sample = fpsr_sample_wavetable(phase, wt);
+        double quant_denom = (double)active_quant_level;
+        double active_val = floor(raw_sample * quant_denom) / quant_denom;
+
+        // Stage 4: Output Decorrelation / Spatial Hashing
+        if (finalRandSwitch == 1) {
+            int64_t hashed_int = (int64_t)floor(active_val * 1000000.0);
+            uint64_t final_seed = (uint64_t)hashed_int + (uint64_t)valueSeedOffset + (uint64_t)quant_plateau_anchor;
+            return portable_rand_u64(final_seed);
+        }
+        return active_val;
+    }
+
+    // =========================================================================
+    // BRANCH B: Compositing Modes (inter_op > 0)
+    // =========================================================================
+    // Evaluates all N parallel streams on-the-fly and folds them together.
+    // Zero memory allocated: all accumulators and seeds stay in CPU registers.
+    double composite_val = 0.0;
+    double ring_mod_acc  = 1.0;
+    uint64_t composite_plateau_hash = 0ULL;
+
+    for (int k = 0; k < streamsNumber; ++k) {
+        uint64_t k_salt = splitmix64((uint64_t)k);
+
+        // Procedural synthesis of stream k
+        double freq_rand = portable_rand_u64((uint64_t)freqSeed ^ k_salt);
+        double active_freq_mult = freqMultMin + freq_rand * (freqMultMax - freqMultMin);
+
+        double phase_rand = portable_rand_u64((uint64_t)phaseSeed ^ k_salt);
+        // phaseOffsetJitter specifies the half-window: [-phaseOffsetJitter, +phaseOffsetJitter]
+        int64_t jitter_range = (2 * phaseOffsetJitter) + 1;
+        int64_t active_phase_jitter = (int64_t)floor(phase_rand * (double)jitter_range) - phaseOffsetJitter;
+        int64_t active_phase_offset = (k * streamsBaseOffset) + active_phase_jitter;
+
+        double dur_rand = portable_rand_u64((uint64_t)durSeed ^ k_salt);
+        int64_t active_quant_dur = quantDurMin + (int64_t)floor(dur_rand * (double)dur_range);
+        if (active_quant_dur < 1) { active_quant_dur = 1; }
+
+        int64_t quant_plateau_anchor = i64_align_down(frame + active_phase_offset, active_quant_dur);
+        uint64_t quant_seed = (uint64_t)quant_plateau_anchor ^ (k_salt * 0x9E3779B97F4A7C15ULL);
+        double rand_for_quant_level = portable_rand_u64(quant_seed);
+
+        int64_t active_quant_level = (int64_t)quantLevelMin + (int64_t)floor(rand_for_quant_level * (double)level_range);
+        if (active_quant_level < 1) { active_quant_level = 1; }
+
+        double phase = ((double)active_phase_offset + (double)frame) * baseWaveFreq * active_freq_mult;
+        double raw_sample = fpsr_sample_wavetable(phase, wt);
+        double quant_denom = (double)active_quant_level;
+        double stream_val = floor(raw_sample * quant_denom) / quant_denom;
+
+        // Mix this stream's plateau anchor into the composite hash
+        composite_plateau_hash ^= splitmix64((uint64_t)quant_plateau_anchor + k_salt);
+
+        // Inter-stream fold
+        if (k == 0) {
+            composite_val = stream_val;
+            ring_mod_acc  = (2.0 * stream_val) - 1.0; // Map unipolar [0, 1] to bipolar [-1, +1]
+        } else {
+            switch (inter_op) {
+                case FPSR_INTER_ADD_WRAP:
+                    composite_val += stream_val;
+                    break;
+                case FPSR_INTER_AVERAGE:
+                    composite_val += stream_val;
+                    break;
+                case FPSR_INTER_RING_MOD:
+                    // 4-Quadrant Ring Modulation: Multiply centered [-1, 1] bipolar factors
+                    ring_mod_acc *= ((2.0 * stream_val) - 1.0);
+                    break;
+                case FPSR_INTER_MIN:
+                    if (stream_val < composite_val) { composite_val = stream_val; }
+                    break;
+                case FPSR_INTER_MAX:
+                    if (stream_val > composite_val) { composite_val = stream_val; }
+                    break;
+                default:
+                    // Fallback to average if unknown enum passed
+                    composite_val += stream_val;
+                    break;
+            }
+        }
+    }
+
+    // Post-normalization for compositing modes
+    if (inter_op == FPSR_INTER_ADD_WRAP) {
+        // Wavefolder wrap-around into [0.0, 1.0)
+        composite_val = composite_val - floor(composite_val);
+    } else if (inter_op == FPSR_INTER_AVERAGE) {
+        // Arithmetic mean
+        composite_val = composite_val / (double)streamsNumber;
+    } else if (inter_op == FPSR_INTER_RING_MOD) {
+        // Map back from bipolar [-1.0, +1.0] to unipolar [0.0, 1.0]
+        composite_val = 0.5 * (ring_mod_acc + 1.0);
+        if (composite_val < 0.0) composite_val = 0.0;
+        if (composite_val > 1.0) composite_val = 1.0;
+    }
+
+    // Stage 4: Output Decorrelation / Spatial Hashing
     if (finalRandSwitch == 1) {
-        int64_t hashed_int = (int64_t)floor(active_stream_val * 1000000.0);
-        fpsr_output = portable_rand_u64((uint64_t)hashed_int + (uint64_t)valueSeedOffset);
-    } else {
-        fpsr_output = active_stream_val;
+        int64_t hashed_int = (int64_t)floor(composite_val * 1000000.0);
+        uint64_t final_seed = (uint64_t)hashed_int + (uint64_t)valueSeedOffset + composite_plateau_hash;
+        return portable_rand_u64(final_seed);
     }
-    return fpsr_output;
+
+    return composite_val;
 }
+
 
 /******************************************************************************/
 /* FPS-R: Bitwise Decode (BD)                                                 */
@@ -939,37 +1145,54 @@ int main() {
             }
         }
         
-        else if (algo == 2) {
+                else if (algo == 2) {
             // --------------------------------------------------------------------------
-            // Sample code to call the FPS-R:QS function
+            // Sample code to call the FPS-R:QS function (Multi-Stream Generalised)
             // --------------------------------------------------------------------------
             // Parameters
-            // int frame = 103; // Current frame number
-            float baseWaveFreq = 0.012f;  // Base frequency for the modulation wave of stream 1
-            float stream2freqMult = 3.1f; // Multiplier for the second stream's frequency
-            int quantLevelsMinMax[2] = {4, 12}; // Min, Max quantisation levels for the two streams
-            int streamsOffset[2] = {0, 76}; // Offset for the two streams
-            int quantOffsets[2] = {10, 81}; // Offset for the random quantisation selection
-            int streamSwitchDur = 8; // Duration for switching streams in frames
-            int stream1QuantDur = 10; // Duration for the first stream's quantisation switch cycle in frames
-            int stream2QuantDur = 13; // Duration for the second stream's quantisation switch cycle in frames
-            int valueSeedOffset = 0; // seed offset for final value hashing
-            int finalRandSwitch = 1; // 1 to apply the final randomisation step, 0 to skip it
+            int streamsNumber = 4;            // 4 parallel virtual streams
+            // Inter-stream operation:
+            // 0: FPSR_INTER_SWITCH   (Time-division switching, O(1))
+            // 1: FPSR_INTER_ADD_WRAP (Modulo addition / wavefolder)
+            // 2: FPSR_INTER_AVERAGE  (Polyphonic mean)
+            // 3: FPSR_INTER_RING_MOD (Bipolar 4-quadrant product, zero level decay)
+            // 4: FPSR_INTER_MIN      (Envelope intersection / analog AND)
+            // 5: FPSR_INTER_MAX      (Envelope union / analog OR)
+            int inter_op = FPSR_INTER_RING_MOD; 
+            int64_t macroPeriod = 18;         // Switch interval (active when inter_op == 0)
+            int64_t macroPeriodOffset = 0;    // Master switch clock phase offset
+            double baseWaveFreq = 0.007;      // Base carrier wave frequency
+            double freqMultMin = 1.0;         // Stream frequency multiplier floor
+            double freqMultMax = 4.5;         // Stream frequency multiplier ceiling
+            int64_t streamsBaseOffset = 24;   // Linear phase offset increment per stream
+            int64_t phaseOffsetJitter = 16;   // Stochastic phase jitter bounds
+            int64_t quantDurMin = 8;          // Minimum plateau hold duration
+            int64_t quantDurMax = 17;         // Maximum plateau hold duration
+            int quantLevelMin = 4;            // Minimum discrete quantization levels
+            int quantLevelMax = 12;           // Maximum discrete quantization levels
+            int64_t freqSeed = 101;           // Procedural seed for frequency spread
+            int64_t phaseSeed = 202;          // Procedural seed for phase spread
+            int64_t durSeed = 303;            // Procedural seed for duration spread
+            int64_t valueSeedOffset = 0;      // Final spatial hash seed offset
+            int finalRandSwitch = 1;          // 1 for hashed output, 0 for raw wave
 
-            // Wavetable configuration: pass NULL for canonical sine (&FPSR_DEFAULT_SINE_WAVETABLE)
-            // or pass &FPSR_CUSTOM_WAVETABLE for custom proprietary key
+            // Wavetable configuration: NULL for canonical sine (&FPSR_DEFAULT_SINE_WAVETABLE)
             const FPSR_Wavetable* wavetable = NULL;
             
-            // call to fpsr_qs for the current frame
-            randVal = (float)fpsr_qs(
-                (int64_t)frame, (double)baseWaveFreq, (double)stream2freqMult, quantLevelsMinMax, 
-                streamsOffset, quantOffsets, (int64_t)streamSwitchDur, (int64_t)stream1QuantDur, (int64_t)stream2QuantDur,
+            // call to fpsr_qs_base for the current frame
+            randVal = (float)fpsr_qs_base(
+                (int64_t)frame, streamsNumber, inter_op, macroPeriod, macroPeriodOffset,
+                baseWaveFreq, freqMultMin, freqMultMax, streamsBaseOffset,
+                phaseOffsetJitter, quantDurMin, quantDurMax, quantLevelMin,
+                quantLevelMax, freqSeed, phaseSeed, durSeed,
                 valueSeedOffset, finalRandSwitch, wavetable);
             
-            // another call to fpsr_qs for the previous frame
-            randVal_previous = (float)fpsr_qs(
-                (int64_t)(frame - 1), (double)baseWaveFreq, (double)stream2freqMult, quantLevelsMinMax, 
-                streamsOffset, quantOffsets, (int64_t)streamSwitchDur, (int64_t)stream1QuantDur, (int64_t)stream2QuantDur,
+            // another call to fpsr_qs_base for the previous frame
+            randVal_previous = (float)fpsr_qs_base(
+                (int64_t)(frame - 1), streamsNumber, inter_op, macroPeriod, macroPeriodOffset,
+                baseWaveFreq, freqMultMin, freqMultMax, streamsBaseOffset,
+                phaseOffsetJitter, quantDurMin, quantDurMax, quantLevelMin,
+                quantLevelMax, freqSeed, phaseSeed, durSeed,
                 valueSeedOffset, finalRandSwitch, wavetable);
             
             changed = 0; // Variable to track if the value has changed
@@ -977,6 +1200,7 @@ int main() {
                 changed = 1; // Mark as changed if the value has changed from the previous frame
             }
         }
+
         
         else if (algo == 3) {
             // --------------------------------------------------------------------------
