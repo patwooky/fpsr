@@ -9,6 +9,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 None
 
 ---
+## [3.0.25] - 2026-12-10
+
+> [!WARNING]
+> **BREAKING CHANGE — Architectural Harmonization, Multi-Stream Expansion & Enum-Driven Phrasing**:
+> - **Unified Temporal Nomenclature & Casing**: All base function signatures (`fpsr_sm_base`, `fpsr_tm_base`, `fpsr_qs_base`, `fpsr_bd_base`) and caller routines have been refactored from legacy snake_case (`min_hold`, `block_size`, `streams_number`) to standard camelCase (`holdMin`, `blockSize`, `streamsNumber`). Switched/sampling interval terminology across all engines has been unified under `macroPeriod` and `macroPeriodOffset` (`periodSwitch` in TM, `streamSwitchDur` in QS, `reseedInterval` in SM).
+> - **Quantised Switching (QS) N-Stream Generative Expansion**: `fpsr_qs_base` has been upgraded from a hard-coded dual-stream oscillator to an arbitrary $N$-stream compositing engine with custom wavetable injection (`FPSR_Wavetable`), structured inter-stream operators (`FPSR_QsInterOp`: Switch, Average, Min, Max, Multiply, Difference), and multi-wave stack phrasing modes (`FPSR_QsWaveMode`: Single, Pair, Stack, Stochastic).
+> - **Bitwise Decode (BD) Time-Division Switching & Typed Enums**: Replaced string comparisons with structured C enums (`FPSR_BdIntraOp`, `FPSR_BdInterOp`) and added single-stream Time-Division Multiplexing (`FPSR_BD_INTER_SWITCH` via `macroPeriod` and `macroPeriodOffset`), enabling $O(1)$ fast-path rhythmic stream switching alongside XOR/OR/AND compositing.
+
+### Added
+- **Bitwise Decode (BD) Structural Enums (`resources/code/c_reference/fpsr_algo_base_reference.c`)**:
+  - `FPSR_BdIntraOp`: Static modes (`NONE`, `NOT`, `LSHIFT`, `RSHIFT`, `ROTL`, `ROTR`) and controller-paired dynamic modes (`LSHIFT_DYNAMIC`, `RSHIFT_DYNAMIC`, `ROTL_DYNAMIC`, `ROTR_DYNAMIC`).
+  - `FPSR_BdInterOp`: Added `FPSR_BD_INTER_SWITCH` (0) for single-stream phrasing alongside boolean multi-stream compositors (`XOR`, `OR`, `AND`).
+- **Bitwise Decode (BD) Time-Division Switching**:
+  - Added single-stream phrasing path (`interOp == FPSR_BD_INTER_SWITCH`), routing generation to only the active stream selected by `macroPeriod` and `macroPeriodOffset` to drastically reduce memory and execution overhead.
+- **Quantised Switching (QS) Multi-Stream Architecture**:
+  - Introduced `FPSR_QsInterOp` and `FPSR_QsWaveMode` enums for multi-stream synthesis.
+  - Added extensible custom wavetable support (`FPSR_Wavetable`).
+
+### Changed
+- **Parameter Harmonization across Base Reference Implementations**:
+  - **Stacked Modulo (SM)**: Standardized to `macroPeriod`, `macroPeriodOffset`, `holdMin`, `holdMax`, `holdOffset`, `valueSeedOffset`.
+  - **Toggled Modulo (TM)**: Standardized to `macroPeriod`, `macroPeriodOffset`, `periodA`, `periodB`, `periodAOffset`, `periodBOffset`, `valueSeedOffset`.
+  - **Bitwise Decode (BD)**: Standardized parameters to camelCase (`blockSize`, `streamsNumber`, `streamsOffset`, `intraOp`, `dynamicShiftBits`, `staticShiftAmount`, `interOp`, `macroPeriod`, `macroPeriodOffset`, `valueSeedOffset`). Retained `blockSize` to distinguish discrete macro-block framing from cyclic wave periods.
+  - **Quantised Switching (QS)**: Aligned switch clocks to `macroPeriod` / `macroPeriodOffset` and standardized frequency/quantization boundaries.
+
 ## [3.0.24] - 2026-12-09
 commit-id: 7a824673f956a04d4fcc146cbc0bd905f1718301
 

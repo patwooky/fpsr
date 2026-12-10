@@ -34,14 +34,198 @@
 #include <alloca.h> // For alloca
 #endif
 
-// Bit-width used for chunked bit operations.
-// It must remain 64 for deterministic compatibility with SplitMix64 and the 64-bit masking below. DO NOT MODIFY.
-#define CHUNK_BITS 64
-// Safety limit for stack allocation in fpsr_bd_base to prevent stack overflow.
-#define BD_MAX_STACK_BLOCK_SIZE 8192
+/******************************************************************************/
+/* Universal Core Math & Deterministic PRNG Helpers                           */
+/******************************************************************************/
+
+// SplitMix64: simple, robust 64-bit mixer using well-defined uint64_t wraparound.
+// Produces identical bit patterns across platforms/compilers. Suitable for hashing
+// integer seeds into pseudo-random 64-bit values.
+static inline uint64_t splitmix64(uint64_t x) {
+    x += 0x9E3779B97F4A7C15ULL;
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+    x ^= (x >> 31);
+    return x;
+}
+
+// Map a uint64_t to a double in [0,1) by taking the top 53 bits (double mantissa width).
+// Using the identical bit-extraction and scale factor (2^-53) in Python ensures that
+// both languages produce the exact same floating value for the same 64-bit seed.
+static inline double portable_rand_u64(uint64_t seed) {
+    uint64_t r = splitmix64(seed);
+    return (double)(r >> 11) * (1.0 / 9007199254740992.0); // 2^53
+}
+
+/**
+ * A simple, portable pseudo-random number generator.
+ * @brief Back-compat wrapper: generates a deterministic float in [0, 1] from an integer seed.
+ * @details This now forwards to the 64-bit deterministic PRNG above to guarantee parity with Python.
+ * @param seed An integer used to generate the random number.
+ * @return A pseudo-random float between 0.0 and 1.0.
+ */
+static inline float portable_rand(int seed) {
+    // Converts the given seed to a 64-bit unsigned integer, generates a pseudo-random number using portable_rand_u64,
+    // and casts the result to a float for return.
+    // Keep seeding strictly in integer domain; cast via int64_t to preserve sign.
+    return (float)portable_rand_u64((uint64_t)(int64_t)seed);
+}
+
+// Floor-based modulo that matches Python's semantics for negative inputs.
+// C's a % m truncates toward zero; Python's a % m is always in [0, m-1] for m>0.
+// By normalizing remainders this way, all alignments and toggles match Python exactly.
+static inline int64_t i64_floor_mod(int64_t a, int64_t m) {
+    // assume m > 0
+    int64_t r = a % m;
+    if (r < 0) r += m;
+    return r;
+}
+
+// Align-down to the nearest multiple of m using floor-mod semantics.
+// This mirrors Python's a - (a % m) even when a is negative, guaranteeing parity
+// between C and Python for all frame-alignment logic.
+static inline int64_t i64_align_down(int64_t a, int64_t m) {
+    return a - i64_floor_mod(a, m);
+}
+
 
 // Global constant for 2*PI (double precision)
 #define TWO_PI 6.28318530718
+
+
+/******************************************************************************/
+/* FPS-R: Stacked Modulo (SM)                                                 */
+/******************************************************************************/
+
+/**
+ * @brief Generates a persistent random value that holds for a calculated duration.
+ * @details This function uses a two-step process. First, it determines a random
+ * "hold duration". Second, it generates a stable integer for that duration,
+ * which is then used as a seed to produce the final, held random value.
+ *
+ * int64_t frame: The current frame or time input coordinate.
+ * int64_t holdMin: The minimum duration (in frames) for a value to hold.
+ * int64_t holdMax: The maximum duration (in frames) for a value to hold.
+ * int64_t macroPeriod: The fixed sampling interval at which a new hold duration is calculated.
+ * int64_t macroPeriodOffset: An offset for the duration calculation to shift the sampling phase.
+ * int64_t holdOffset: An offset for the plateau calculation to shift the held coordinate phase.
+ * int64_t valueSeedOffset: An offset for the hashing seed to decorrelate output values.
+ * int finalRandSwitch: A flag that can turn off the final randomisation step.
+ *
+ * @return 
+ * when finalRandSwitch is 0: An integer value representing the currently held frame state.
+ * when finalRandSwitch is 1: A float value between 0.0 and 1.0 that remains constant for the held duration.
+ */
+double fpsr_sm_base(
+    int64_t frame, int64_t holdMin, int64_t holdMax,
+    int64_t macroPeriod, int64_t macroPeriodOffset, int64_t holdOffset,
+    int64_t valueSeedOffset, int finalRandSwitch)
+{
+    // --- 1. Calculate the random hold duration ---
+    if (macroPeriod < 1) { macroPeriod = 1; } // Prevent division by zero.
+
+    // Use floor-based modulo to match Python for negative frames.
+    // Seed stays in integer domain for reproducibility.
+    int64_t sampleAnchor = (macroPeriodOffset + frame) - i64_floor_mod(frame, macroPeriod);
+
+    // Deterministic PRNG over 64-bit integer seed; result is double in [0,1].
+    double randForDuration = portable_rand_u64((uint64_t)sampleAnchor);
+
+    // Compute duration with explicit integer clamping: 
+    // floor only the dynamic delta, keeping holdMin in int64 space.
+    int64_t holdDuration = (int64_t)floor((double)holdMin + randForDuration * (double)(holdMax - holdMin));
+    if (holdDuration < 1) { holdDuration = 1; } // Prevent division by zero.
+
+    // --- 2. Generate the stable integer "state" for the hold period ---
+    // Align down using floor-mod semantics for negative inputs.
+    int64_t heldIntegerState = i64_align_down((holdOffset + frame), holdDuration);
+
+    // --- 3. Use the stable state as a seed for the final random value ---
+    // Keep all seed math in 64-bit integer space; rely on uint64 wraparound (well-defined).
+    double fpsrOutput = 0.0;
+    if (finalRandSwitch) {
+        // The heldIntegerState is already the unique identifier for this hold segment.
+        // We pass it directly to the SplitMix64 hasher without needing an additional multiplier.
+        uint64_t seed = (uint64_t)heldIntegerState + (uint64_t)valueSeedOffset;
+        fpsrOutput = portable_rand_u64(seed);
+    } else {
+        // Return the active stream value directly as a double (cast by caller if needed).
+        fpsrOutput = (double)heldIntegerState; 
+    }
+    return fpsrOutput;
+}
+
+/******************************************************************************/
+/* FPS-R: Toggled Modulo (TM)                                                 */
+/******************************************************************************/
+
+/**
+ * @brief Generates a persistent value that holds for a rhythmically toggled duration.
+ * @details This function uses a deterministic switch to toggle the hold duration
+ * between two fixed periods. This creates a predictable, rhythmic, or mechanical
+ * "move-and-hold" pattern, as opposed to the organic randomness of SM.
+ *
+ * int64_t frame: The current frame or time input.
+ * int64_t periodA: The first hold duration (in frames).
+ * int64_t periodB: The second hold duration (in frames).
+ * int64_t macroPeriod: The fixed interval at which the hold duration is toggled between periodA and periodB.
+ * int64_t macroPeriodOffset: An offset for the toggle clock to de-sync it from the main clock.
+ * int64_t periodAOffset: An offset for the held plateau phase during period A.
+ * int64_t periodBOffset: An offset for the held plateau phase during period B.
+ * int64_t valueSeedOffset: An offset for the hashing seed to decorrelate output values.
+ * int finalRandSwitch: A flag that can turn off the final randomisation step.
+ * 
+ * @return 
+ * when finalRandSwitch is 0: An integer value representing the currently held frame state.
+ * when finalRandSwitch is 1: A float value between 0.0 and 1.0 that holds for the toggled duration.
+ */
+double fpsr_tm_base(
+    int64_t frame, int64_t periodA, int64_t periodB,
+    int64_t macroPeriod, int64_t macroPeriodOffset,
+    int64_t periodAOffset, int64_t periodBOffset,
+    int64_t valueSeedOffset, int finalRandSwitch)
+{
+    // --- 1. Determine the hold duration by toggling between two periods ---
+    if (macroPeriod < 1) { macroPeriod = 1; } // Prevent division by zero.
+
+    // The switch clock is offset by macroPeriodOffset to de-correlate it from the main frame.
+    int64_t switchFrame = macroPeriodOffset + frame;
+    
+    // Use floor-based modulo for cross-language consistency.
+    int64_t r = i64_floor_mod(switchFrame, macroPeriod);
+
+    // Toggle threshold at exactly half the period using integer math.
+    // Equivalent to: (r < 0.5 * macroPeriod) without floating-point rounding.
+    int isPeriodA = (2 * r < macroPeriod);
+    int64_t holdDuration = isPeriodA ? periodA : periodB;
+    int64_t holdOffset   = isPeriodA ? periodAOffset : periodBOffset;
+
+    if (holdDuration < 1) { holdDuration = 1; } // Prevent division by zero.
+
+    // --- 2. Generate the stable integer "state" for the hold period ---
+    // The hold clock is offset by its state-dependent phase offset to create unique output sequences.
+    int64_t outerClockFrame = holdOffset + frame;
+    int64_t heldIntegerState = i64_align_down(outerClockFrame, holdDuration);
+
+    // --- 3. Use the stable state as a seed for the final random value (or bypass) ---
+    double fpsrOutput;
+    if (finalRandSwitch) {
+        // The heldIntegerState is the unique identifier for the hold segment.
+        // Pass it directly to the SplitMix64 hasher for a well-distributed random value.
+        uint64_t seed = (uint64_t)heldIntegerState + (uint64_t)valueSeedOffset;
+        fpsrOutput = portable_rand_u64(seed);
+    } else {
+        // Return the raw integer state directly.
+        fpsrOutput = (double)heldIntegerState; 
+    }
+    return fpsrOutput;
+}
+
+/******************************************************************************/
+/* FPS-R: Quantised Switching (QS)                                            */
+/******************************************************************************/
+
+// --- QS Data Structures & Default Tables ---
 
 // C Sine Lookup Table:
 // Auto-generated 1024-point sine lookup table
@@ -280,6 +464,25 @@ typedef enum {
 } FPSR_InterOp;
 
 // ============================================================================
+// Wavetable Stack Distribution Modes (QS Timbre Morphology)
+// Controls how the default canonical sine LUT and a custom wavetable are
+// assigned or blended across the N parallel streams.
+// ============================================================================
+typedef enum {
+    FPSR_WAVE_ALL_SINE          = 0,  // Pure Sine: all streams use the default unipolar sine LUT
+    FPSR_WAVE_ALL_CUSTOM        = 1,  // Pure Custom: all streams use the caller-provided custom LUT
+    FPSR_WAVE_ALT_SINE_FIRST    = 2,  // Ping-Pong: even stream = Sine, odd stream = Custom
+    FPSR_WAVE_ALT_CUST_FIRST    = 3,  // Ping-Pong: even stream = Custom, odd stream = Sine
+    FPSR_WAVE_SPLIT_HALF        = 4,  // Harmonic Split: lower half = Sine, upper half = Custom
+    FPSR_WAVE_SOLO_LEAD         = 5,  // Solo Lead: stream 0 = Custom, streams 1..N-1 = Sine
+    FPSR_WAVE_MORPH_ASCEND      = 6,  // Linear Gradient Morph: stream 0 (Sine) -> stream N-1 (Custom)
+    FPSR_WAVE_MORPH_DESCEND     = 7,  // Linear Gradient Morph: stream 0 (Custom) -> stream N-1 (Sine)
+    FPSR_WAVE_MORPH_BELL        = 8,  // Bell-Curve Morph: Custom concentrated in center streams
+    FPSR_WAVE_STOCHASTIC_COIN   = 9,  // Discrete Coin-Flip: deterministic 50/50 split via waveSeed
+    FPSR_WAVE_STOCHASTIC_MORPH  = 10  // Continuous Timbre Scatter: procedural mix ratio per stream
+} FPSR_WaveMode;
+
+// ============================================================================
 // CUSTOM WAVETABLE EXTENSION (Developer Drop-in Zone)
 // Set FPSR_CUSTOM_LUT_SIZE to any power-of-2 (e.g. 256, 512, 1024, 2048, 4096)
 // Map 1 full normalized cycle [0.0, 1.0) into the range [0.0, 1.0].
@@ -315,209 +518,124 @@ static inline double fpsr_sample_wavetable(double phase, const FPSR_Wavetable* w
     return wt->data[i1] * (1.0 - frac) + wt->data[i2] * frac;
 }
 
-// Floor-based modulo that matches Python's semantics for negative inputs.
-// C's a % m truncates toward zero; Python's a % m is always in [0, m-1] for m>0.
-// By normalizing remainders this way, all alignments and toggles match Python exactly.
-static inline int64_t i64_floor_mod(int64_t a, int64_t m) {
-    // assume m > 0
-    int64_t r = a % m;
-    if (r < 0) r += m;
-    return r;
-}
-
-// Align-down to the nearest multiple of m using floor-mod semantics.
-// This mirrors Python's a - (a % m) even when a is negative, guaranteeing parity
-// between C and Python for all frame-alignment logic.
-static inline int64_t i64_align_down(int64_t a, int64_t m) {
-    return a - i64_floor_mod(a, m);
-}
-
-// SplitMix64: simple, robust 64-bit mixer using well-defined uint64_t wraparound.
-// Produces identical bit patterns across platforms/compilers. Suitable for hashing
-// integer seeds into pseudo-random 64-bit values.
-static inline uint64_t splitmix64(uint64_t x) {
-    x += 0x9E3779B97F4A7C15ULL;
-    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
-    x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
-    x ^= (x >> 31);
-    return x;
-}
-
-// Map a uint64_t to a double in [0,1) by taking the top 53 bits (double mantissa width).
-// Using the identical bit-extraction and scale factor (2^-53) in Python ensures that
-// both languages produce the exact same floating value for the same 64-bit seed.
-static inline double portable_rand_u64(uint64_t seed) {
-    uint64_t r = splitmix64(seed);
-    return (double)(r >> 11) * (1.0 / 9007199254740992.0); // 2^53
-}
-
 /**
- * A simple, portable pseudo-random number generator.
- * @brief Back-compat wrapper: generates a deterministic float in [0, 1] from an integer seed.
- * @details This now forwards to the 64-bit deterministic PRNG above to guarantee parity with Python.
- * @param seed An integer used to generate the random number.
- * @return A pseudo-random float between 0.0 and 1.0.
- */
-static inline float portable_rand(int seed) {
-    // Converts the given seed to a 64-bit unsigned integer, generates a pseudo-random number using portable_rand_u64,
-    // and casts the result to a float for return.
-    // Keep seeding strictly in integer domain; cast via int64_t to preserve sign.
-    return (float)portable_rand_u64((uint64_t)(int64_t)seed);
-}
-
-// --- Bitwise Rotation Helpers ---
-// Performs a circular (rotate) left shift on a 64-bit unsigned integer.
-static inline uint64_t u64_circular_left_shift(uint64_t value, int shift) {
-    // The modulo operator ensures the shift amount is always within [0, CHUNK_BITS-1],
-    // preventing undefined behavior from shifts >= the type's bit-width.
-    int s = shift % CHUNK_BITS;
-    if (s == 0) return value;
-    // The C standard guarantees that for unsigned types, right-shift is a logical shift
-    // (fills with zeros), which is the correct behavior for rotation.
-    return (value << s) | (value >> (CHUNK_BITS - s));
-}
-
-// Performs a circular (rotate) right shift on a 64-bit unsigned integer.
-static inline uint64_t u64_circular_right_shift(uint64_t value, int shift) {
-    // The modulo operator ensures the shift amount is always within [0, CHUNK_BITS-1],
-    // preventing undefined behavior.
-    int s = shift % CHUNK_BITS;
-    if (s == 0) return value;
-    // The right-shift on the unsigned 'value' is a well-defined logical shift.
-    return (value >> s) | (value << (CHUNK_BITS - s));
-}
-
-/******************************************************************************/
-/* FPS-R: Stacked Modulo (SM)                                                 */
-/******************************************************************************/
-
-/**
- * @brief Generates a persistent random value that holds for a calculated duration.
- * @details This function uses a two-step process. First, it determines a random
- * "hold duration". Second, it generates a stable integer for that duration,
- * which is then used as a seed to produce the final, held random value.
+ * @brief Resolves the discrete wavetable pointer for stream k without blending overhead.
+ * @details Used when strict binary selection (Sine vs Custom) is sufficient, avoiding
+ * dual-sampling interpolation. If custom_wt is NULL or unpopulated, it gracefully
+ * degrades to &FPSR_DEFAULT_SINE_WAVETABLE under all conditions.
  *
- * int64_t frame: The current frame or time input.
- * int64_t holdMin: The minimum duration (in frames) for a value to hold.
- * int64_t holdMax: The maximum duration (in frames) for a value to hold.
- * int64_t period: The fixed interval at which a new hold duration is calculated.
- * int64_t periodOffset: An offset for the duration calculation to shift the sampling phase.
- * int64_t holdOffset: An offset for the plateau calculation to shift the held coordinate phase.
- * int64_t valueSeedOffset: An offset for the hashing seed to decorrelate output values.
- * int finalRandSwitch: A flag that can turn off the final randomisation step.
- *
- * @return 
- * when finalRandSwitch is 0: An integer value representing the currently held frame state.
- * when finalRandSwitch is 1: A float value between 0.0 and 1.0 that remains constant for the held duration.
- */
-double fpsr_sm_base(
-    int64_t frame, int64_t holdMin, int64_t holdMax,
-    int64_t period, int64_t periodOffset, int64_t holdOffset,
-    int64_t valueSeedOffset, int finalRandSwitch)
-{
-    // --- 1. Calculate the random hold duration ---
-    if (period < 1) { period = 1; } // Prevent division by zero.
-
-    // Use floor-based modulo to match Python for negative frames.
-    // Seed stays in integer domain for reproducibility.
-    int64_t sample_anchor = (periodOffset + frame) - i64_floor_mod(frame, period);
-
-    // Deterministic PRNG over 64-bit integer seed; result is double in [0,1].
-    double rand_for_duration = portable_rand_u64((uint64_t)sample_anchor);
-
-    // Compute duration with explicit integer clamping: 
-    // floor only the dynamic delta, keeping holdMin in int64 space.
-    int64_t holdDuration = (int64_t)floor((double)holdMin + rand_for_duration * (double)(holdMax - holdMin));
-    if (holdDuration < 1) { holdDuration = 1; } // Prevent division by zero.
-
-    // --- 2. Generate the stable integer "state" for the hold period ---
-    // Align down using floor-mod semantics for negative inputs.
-    int64_t held_integer_state = i64_align_down((holdOffset + frame), holdDuration);
-
-    // --- 3. Use the stable state as a seed for the final random value ---
-    // Keep all seed math in 64-bit integer space; rely on uint64 wraparound (well-defined).
-    double fpsr_output = 0.0;
-    if (finalRandSwitch) {
-        // The held_integer_state is already the unique identifier for this hold segment.
-        // We pass it directly to the SplitMix64 hasher without needing an additional multiplier.
-        uint64_t seed = (uint64_t)held_integer_state + (uint64_t)valueSeedOffset;
-        fpsr_output = portable_rand_u64(seed);
-    } else {
-        // Return the active stream value directly as a double (cast by caller if needed).
-        fpsr_output = (double)held_integer_state; 
-    }
-    return fpsr_output;
-}
-
-/******************************************************************************/
-/* FPS-R: Toggled Modulo (TM)                                                 */
-/******************************************************************************/
-
-/**
- * @brief Generates a persistent value that holds for a rhythmically toggled duration.
- * @details This function uses a deterministic switch to toggle the hold duration
- * between two fixed periods. This creates a predictable, rhythmic, or mechanical
- * "move-and-hold" pattern, as opposed to the organic randomness of SM.
- *
- * int64_t frame: The current frame or time input.
- * int64_t periodA: The first hold duration (in frames).
- * int64_t periodB: The second hold duration (in frames).
- * int64_t periodSwitch: The fixed interval at which the hold duration is toggled to switch between periodA and periodB.
- * int64_t periodSwitchOffset: An offset for the toggle clock to de-sync it from the main clock.
- * int64_t periodAOffset: An offset for the held plateau phase during period A.
- * int64_t periodBOffset: An offset for the held plateau phase during period B.
- * int64_t valueSeedOffset: An offset for the hashing seed to decorrelate output values.
- * int finalRandSwitch: A flag that can turn off the final randomisation step.
+ * @param k              Zero-based index of the current stream [0, streamsNumber - 1].
+ * @param streamsNumber  Total number of virtual streams evaluated (must be >= 1).
+ * @param wave_mode      FPSR_WaveMode enum variant determining layer assignment.
+ * @param k_salt         Deterministic 64-bit hash salt for stream k (from splitmix64(k)).
+ * @param waveSeed       User-provided seed controlling timbral distribution in stochastic modes.
+ * @param custom_wt      Caller-supplied custom wavetable descriptor (or NULL).
  * 
- * @return 
- * when finalRandSwitch is 0: An integer value representing the currently held frame state.
- * when finalRandSwitch is 1: A float value between 0.0 and 1.0 that holds for the toggled duration.
+ * @return Pointer to the active FPSR_Wavetable descriptor to sample for stream k.
  */
-double fpsr_tm_base(
-    int64_t frame, int64_t periodA, int64_t periodB,
-    int64_t periodSwitch, int64_t periodSwitchOffset,
-    int64_t periodAOffset, int64_t periodBOffset,
-    int64_t valueSeedOffset, int finalRandSwitch)
+static inline const FPSR_Wavetable* fpsr_select_wavetable(
+    int k,
+    int streamsNumber,
+    int wave_mode,
+    uint64_t k_salt,
+    int64_t waveSeed,
+    const FPSR_Wavetable* custom_wt)
 {
-    // --- 1. Determine the hold duration by toggling between two periods ---
-    if (periodSwitch < 1) { periodSwitch = 1; } // Prevent division by zero.
-
-    // The switch clock is offset by periodSwitchOffset to de-correlate it from the main frame.
-    int64_t switch_frame = periodSwitchOffset + frame;
-    
-    // Use floor-based modulo for cross-language consistency.
-    int64_t r = i64_floor_mod(switch_frame, periodSwitch);
-
-    // Toggle threshold at exactly half the period using integer math.
-    // Equivalent to: (r < 0.5 * periodSwitch) without floating-point rounding.
-    int is_period_a = (2 * r < periodSwitch);
-    int64_t holdDuration = is_period_a ? periodA : periodB;
-    int64_t holdOffset   = is_period_a ? periodAOffset : periodBOffset;
-
-    if (holdDuration < 1) { holdDuration = 1; } // Prevent division by zero.
-
-    // --- 2. Generate the stable integer "state" for the hold period ---
-    // The hold clock is offset by its state-dependent phase offset to create unique output sequences.
-    int64_t outer_clock_frame = holdOffset + frame;
-    int64_t held_integer_state = i64_align_down(outer_clock_frame, holdDuration);
-
-    // --- 3. Use the stable state as a seed for the final random value (or bypass) ---
-    double fpsr_output;
-    if (finalRandSwitch) {
-        // The held_integer_state is the unique identifier for the hold segment.
-        // Pass it directly to the SplitMix64 hasher for a well-distributed random value.
-        uint64_t seed = (uint64_t)held_integer_state + (uint64_t)valueSeedOffset;
-        fpsr_output = portable_rand_u64(seed);
-    } else {
-        // Return the raw integer state directly.
-        fpsr_output = (double)held_integer_state; 
+    if (custom_wt == NULL || custom_wt->data == NULL || custom_wt->size < 1) {
+        return &FPSR_DEFAULT_SINE_WAVETABLE;
     }
-    return fpsr_output;
+
+    int use_custom = 0;
+    switch (wave_mode) {
+        case FPSR_WAVE_ALL_CUSTOM:
+            use_custom = 1;
+            break;
+        case FPSR_WAVE_ALT_SINE_FIRST:
+            use_custom = (k & 1);
+            break;
+        case FPSR_WAVE_ALT_CUST_FIRST:
+            use_custom = !(k & 1);
+            break;
+        case FPSR_WAVE_SPLIT_HALF:
+            use_custom = (k >= (streamsNumber / 2));
+            break;
+        case FPSR_WAVE_SOLO_LEAD:
+            use_custom = (k == 0);
+            break;
+        case FPSR_WAVE_STOCHASTIC_COIN:
+            use_custom = (portable_rand_u64((uint64_t)waveSeed ^ k_salt) >= 0.5);
+            break;
+        default: // FPSR_WAVE_ALL_SINE and gradient fallbacks
+            use_custom = 0;
+            break;
+    }
+
+    return use_custom ? custom_wt : &FPSR_DEFAULT_SINE_WAVETABLE;
 }
 
-/******************************************************************************/
-/* FPS-R: Quantised Switching (QS)                                            */
-/******************************************************************************/
+/**
+ * @brief Computes the normalized crossfade mix weight w_k in [0.0, 1.0] for stream k.
+ * @details Evaluates continuous wavetable morphing and discrete distributions under a unified
+ * mathematical model:
+ *   w_k = 0.0 -> 100% Canonical Sine
+ *   w_k = 1.0 -> 100% Custom Wavetable
+ *   0.0 < w_k < 1.0 -> Linear crossfade: (1.0 - w_k) * sine + w_k * custom
+ * 
+ * If no custom wavetable is provided (has_custom_wt == 0) or mode is FPSR_WAVE_ALL_SINE,
+ * it short-circuits to 0.0 instantly with zero floating-point operations.
+ *
+ * @param k              Zero-based index of the current stream [0, streamsNumber - 1].
+ * @param streamsNumber  Total number of virtual streams evaluated (must be >= 1).
+ * @param wave_mode      FPSR_WaveMode enum variant determining layer assignment.
+ * @param k_salt         Deterministic 64-bit hash salt for stream k (from splitmix64(k)).
+ * @param waveSeed       User-provided seed controlling timbral distribution.
+ * @param has_custom_wt  Boolean flag: 1 if custom wavetable is valid and populated, 0 otherwise.
+ * 
+ * @return Normalized blending weight w_k in [0.0, 1.0].
+ */
+static inline double fpsr_calc_wave_weight(
+    int k,
+    int streamsNumber,
+    int wave_mode,
+    uint64_t k_salt,
+    int64_t waveSeed,
+    int has_custom_wt)
+{
+    // Fast path: pure sine requested or custom wavetable unavailable
+    if (!has_custom_wt || wave_mode == FPSR_WAVE_ALL_SINE) {
+        return 0.0;
+    }
+
+    double denom = (streamsNumber > 1) ? (double)(streamsNumber - 1) : 1.0;
+    double t = (double)k / denom; // Normalized layer coordinate [0.0, 1.0]
+
+    switch (wave_mode) {
+        case FPSR_WAVE_ALL_CUSTOM:
+            return 1.0;
+        case FPSR_WAVE_ALT_SINE_FIRST:
+            return (k & 1) ? 1.0 : 0.0;
+        case FPSR_WAVE_ALT_CUST_FIRST:
+            return (k & 1) ? 0.0 : 1.0;
+        case FPSR_WAVE_SPLIT_HALF:
+            return (k >= (streamsNumber / 2)) ? 1.0 : 0.0;
+        case FPSR_WAVE_SOLO_LEAD:
+            return (k == 0) ? 1.0 : 0.0;
+        case FPSR_WAVE_MORPH_ASCEND:
+            return t;
+        case FPSR_WAVE_MORPH_DESCEND:
+            return 1.0 - t;
+        case FPSR_WAVE_MORPH_BELL: {
+            double s = sin(t * 3.14159265358979323846);
+            return s * s;
+        }
+        case FPSR_WAVE_STOCHASTIC_COIN:
+            return (portable_rand_u64((uint64_t)waveSeed ^ k_salt) >= 0.5) ? 1.0 : 0.0;
+        case FPSR_WAVE_STOCHASTIC_MORPH:
+            return portable_rand_u64((uint64_t)waveSeed ^ k_salt);
+        default:
+            return 0.0;
+    }
+}
 
 /**
  * @brief Generates a persistent pseudo-random value by quantising, switching, or compositing across N procedurally generated wave streams.
@@ -543,8 +661,9 @@ double fpsr_tm_base(
  * 2. On-the-Fly Procedural Stream Synthesis:
  *    For each evaluated stream k, its properties are synthesized directly in CPU registers via SplitMix64:
  *    - Frequency Multiplier: Sampled within [freqMultMin, freqMultMax] using `freqSeed`.
- *    - Phase Offset: Scaled by `streamsBaseOffset` plus a deterministic jitter within [0, phaseOffsetJitter] using `phaseSeed`.
+ *    - Phase Offset: Scaled by `streamsBaseOffset` plus a deterministic zero-centered jitter within [-phaseOffsetJitter, +phaseOffsetJitter] using `phaseSeed`.
  *    - Quantisation Duration: Sampled within [quantDurMin, quantDurMax] using `durSeed`.
+ *    - Wavetable Weight / Selection: Determined by `wave_mode` and `waveSeed`.
  * 
  * 3. Wavetable Sampling and Plateau Quantisation:
  *    The stream's quantisation plateau seed is aligned to its derived duration (`quantDur`).
@@ -560,6 +679,7 @@ double fpsr_tm_base(
  * int64_t frame: The current frame or time input coordinate.
  * int streamsNumber: Number of parallel virtual streams to evaluate (clamped to >= 1).
  * int inter_op: Inter-stream operation (0=SWITCH, 1=ADD_WRAP, 2=AVERAGE, 3=RING_MOD, 4=MIN, 5=MAX).
+ * int wave_mode: Timbre/Wavetable distribution mode (see FPSR_WaveMode enum).
  * int64_t macroPeriod: Switch interval in frames (used when inter_op == FPSR_INTER_SWITCH).
  * int64_t macroPeriodOffset: Master switch phase offset (used when inter_op == FPSR_INTER_SWITCH).
  * double baseWaveFreq: The master carrier frequency in cycles per frame (e.g. 0.01).
@@ -574,9 +694,10 @@ double fpsr_tm_base(
  * int64_t freqSeed: Seed used to procedurally decorrelate stream frequency multipliers.
  * int64_t phaseSeed: Seed used to procedurally decorrelate stream phase offsets.
  * int64_t durSeed: Seed used to procedurally decorrelate stream quantization durations.
+ * int64_t waveSeed: Seed used to procedurally decorrelate stream wavetable distribution in stochastic modes.
  * int64_t valueSeedOffset: An offset for the final output hashing seed to decorrelate values.
  * int finalRandSwitch: A flag to toggle between raw quantized waveform (0) or hashed random output (1).
- * const FPSR_Wavetable* wavetable: Optional wavetable descriptor (pass NULL to use default sine).
+ * const FPSR_Wavetable* custom_wt: Optional custom wavetable descriptor (NULL falls back to canonical sine).
  * 
  * @return 
  * when finalRandSwitch is 0: The raw quantized waveform value [0.0, 1.0].
@@ -586,6 +707,7 @@ double fpsr_qs_base(
     int64_t frame,
     int streamsNumber,
     int inter_op,
+    int wave_mode,
     int64_t macroPeriod,
     int64_t macroPeriodOffset,
     double baseWaveFreq,
@@ -600,26 +722,28 @@ double fpsr_qs_base(
     int64_t freqSeed,
     int64_t phaseSeed,
     int64_t durSeed,
+    int64_t waveSeed,
     int64_t valueSeedOffset,
     int finalRandSwitch,
-    const FPSR_Wavetable* wavetable)
+    const FPSR_Wavetable* custom_wt)
 {
     // =========================================================================
     // Comprehensive Guard Clauses and Input Sanitization
     // =========================================================================
 
-    // 1. Wavetable pointer validation: fallback to canonical sine LUT if null or invalid
-    const FPSR_Wavetable* wt = (wavetable != NULL && wavetable->data != NULL && wavetable->size > 0)
-                               ? wavetable
-                               : &FPSR_DEFAULT_SINE_WAVETABLE;
+    // 1. Check custom wavetable validity
+    int has_custom_wt = (custom_wt != NULL && custom_wt->data != NULL && custom_wt->size > 0);
 
     // 2. Stream & period counts: prevent division-by-zero or zero/negative loops
     if (streamsNumber < 1) { streamsNumber = 1; }
     if (macroPeriod < 1)   { macroPeriod = 1; }
 
-    // 3. Inter-stream operation mode: normalize out-of-range enums to SWITCH (mode 0)
+    // 3. Inter-stream operation & wave mode normalization
     if (inter_op < FPSR_INTER_SWITCH || inter_op > FPSR_INTER_MAX) {
         inter_op = FPSR_INTER_SWITCH;
+    }
+    if (wave_mode < FPSR_WAVE_ALL_SINE || wave_mode > FPSR_WAVE_STOCHASTIC_MORPH) {
+        wave_mode = FPSR_WAVE_ALL_SINE;
     }
 
     // 4. Frequency Multipliers: swap inverted range so spread is preserved, clamp negatives
@@ -664,6 +788,7 @@ double fpsr_qs_base(
     int64_t level_range = (int64_t)quantLevelMax - (int64_t)quantLevelMin + 1;
     if (level_range < 1) { level_range = 1; }
 
+
     // =========================================================================
     // BRANCH A: Fast-Path Time-Division Switching Mode (inter_op == 0)
     // =========================================================================
@@ -684,7 +809,6 @@ double fpsr_qs_base(
         double active_freq_mult = freqMultMin + freq_rand * (freqMultMax - freqMultMin);
 
         double phase_rand = portable_rand_u64((uint64_t)phaseSeed ^ k_salt);
-        // phaseOffsetJitter specifies the half-window: [-phaseOffsetJitter, +phaseOffsetJitter]
         int64_t jitter_range = (2 * phaseOffsetJitter) + 1;
         int64_t active_phase_jitter = (int64_t)floor(phase_rand * (double)jitter_range) - phaseOffsetJitter;
         int64_t active_phase_offset = (k * streamsBaseOffset) + active_phase_jitter;
@@ -701,9 +825,21 @@ double fpsr_qs_base(
         int64_t active_quant_level = (int64_t)quantLevelMin + (int64_t)floor(rand_for_quant_level * (double)level_range);
         if (active_quant_level < 1) { active_quant_level = 1; }
 
-        // Wavetable sample & discrete step hold
+        // Carrier phase and wavetable blend sampling
         double phase = ((double)active_phase_offset + (double)frame) * baseWaveFreq * active_freq_mult;
-        double raw_sample = fpsr_sample_wavetable(phase, wt);
+        double w = fpsr_calc_wave_weight((int)k, streamsNumber, wave_mode, k_salt, waveSeed, has_custom_wt);
+
+        double raw_sample;
+        if (w <= 0.0) {
+            raw_sample = fpsr_sample_wavetable(phase, &FPSR_DEFAULT_SINE_WAVETABLE);
+        } else if (w >= 1.0) {
+            raw_sample = fpsr_sample_wavetable(phase, custom_wt);
+        } else {
+            double s_sine = fpsr_sample_wavetable(phase, &FPSR_DEFAULT_SINE_WAVETABLE);
+            double s_cust = fpsr_sample_wavetable(phase, custom_wt);
+            raw_sample = (1.0 - w) * s_sine + w * s_cust;
+        }
+
         double quant_denom = (double)active_quant_level;
         double active_val = floor(raw_sample * quant_denom) / quant_denom;
 
@@ -733,7 +869,6 @@ double fpsr_qs_base(
         double active_freq_mult = freqMultMin + freq_rand * (freqMultMax - freqMultMin);
 
         double phase_rand = portable_rand_u64((uint64_t)phaseSeed ^ k_salt);
-        // phaseOffsetJitter specifies the half-window: [-phaseOffsetJitter, +phaseOffsetJitter]
         int64_t jitter_range = (2 * phaseOffsetJitter) + 1;
         int64_t active_phase_jitter = (int64_t)floor(phase_rand * (double)jitter_range) - phaseOffsetJitter;
         int64_t active_phase_offset = (k * streamsBaseOffset) + active_phase_jitter;
@@ -749,8 +884,21 @@ double fpsr_qs_base(
         int64_t active_quant_level = (int64_t)quantLevelMin + (int64_t)floor(rand_for_quant_level * (double)level_range);
         if (active_quant_level < 1) { active_quant_level = 1; }
 
+        // Carrier phase and wavetable blend sampling
         double phase = ((double)active_phase_offset + (double)frame) * baseWaveFreq * active_freq_mult;
-        double raw_sample = fpsr_sample_wavetable(phase, wt);
+        double w = fpsr_calc_wave_weight(k, streamsNumber, wave_mode, k_salt, waveSeed, has_custom_wt);
+
+        double raw_sample;
+        if (w <= 0.0) {
+            raw_sample = fpsr_sample_wavetable(phase, &FPSR_DEFAULT_SINE_WAVETABLE);
+        } else if (w >= 1.0) {
+            raw_sample = fpsr_sample_wavetable(phase, custom_wt);
+        } else {
+            double s_sine = fpsr_sample_wavetable(phase, &FPSR_DEFAULT_SINE_WAVETABLE);
+            double s_cust = fpsr_sample_wavetable(phase, custom_wt);
+            raw_sample = (1.0 - w) * s_sine + w * s_cust;
+        }
+
         double quant_denom = (double)active_quant_level;
         double stream_val = floor(raw_sample * quant_denom) / quant_denom;
 
@@ -780,7 +928,6 @@ double fpsr_qs_base(
                     if (stream_val > composite_val) { composite_val = stream_val; }
                     break;
                 default:
-                    // Fallback to average if unknown enum passed
                     composite_val += stream_val;
                     break;
             }
@@ -816,193 +963,344 @@ double fpsr_qs_base(
 /* FPS-R: Bitwise Decode (BD)                                                 */
 /******************************************************************************/
 
+// Bit-width used for chunked bit operations.
+// It must remain 64 for deterministic compatibility with SplitMix64 and the 64-bit masking below. DO NOT MODIFY.
+#define CHUNK_BITS 64
+// Safety limit for stack allocation in fpsr_bd_base to prevent stack overflow.
+#define BD_MAX_STACK_BLOCK_SIZE 8192
+
+// ============================================================================
+// Bitwise Decode (BD) Operation Modes
+// ============================================================================
+typedef enum {
+    FPSR_BD_INTRA_NONE           = 0, // Bypass: raw bitstream unmodified
+    FPSR_BD_INTRA_NOT            = 1, // Invert: bitwise NOT (~x)
+    FPSR_BD_INTRA_LSHIFT         = 2, // Static logical left shift (x << staticShiftAmount)
+    FPSR_BD_INTRA_RSHIFT         = 3, // Static logical right shift (x >> staticShiftAmount)
+    FPSR_BD_INTRA_ROTL           = 4, // Static circular left rotation
+    FPSR_BD_INTRA_ROTR           = 5, // Static circular right rotation
+    FPSR_BD_INTRA_LSHIFT_DYNAMIC = 6, // Dynamic paired left shift (controller-driven)
+    FPSR_BD_INTRA_RSHIFT_DYNAMIC = 7, // Dynamic paired right shift (controller-driven)
+    FPSR_BD_INTRA_ROTL_DYNAMIC   = 8, // Dynamic paired circular left rotation
+    FPSR_BD_INTRA_ROTR_DYNAMIC   = 9  // Dynamic paired circular right rotation
+} FPSR_BdIntraOp;
+
+typedef enum {
+    FPSR_BD_INTER_SWITCH = 0, // Time-Division Multiplexing: single active stream via macroPeriod (O(1))
+    FPSR_BD_INTER_XOR    = 1, // Bitwise XOR (^): parity across streams
+    FPSR_BD_INTER_OR     = 2, // Bitwise OR  (|): union across streams
+    FPSR_BD_INTER_AND    = 3  // Bitwise AND (&): intersection across streams
+} FPSR_BdInterOp;
+
+// --- Bitwise Rotation Helpers ---
+// Performs a circular (rotate) left shift on a 64-bit unsigned integer.
+static inline uint64_t u64_circular_left_shift(uint64_t value, int shift) {
+    // The modulo operator ensures the shift amount is always within [0, CHUNK_BITS-1],
+    // preventing undefined behavior from shifts >= the type's bit-width.
+    int s = shift % CHUNK_BITS;
+    if (s == 0) return value;
+    // The C standard guarantees that for unsigned types, right-shift is a logical shift
+    // (fills with zeros), which is the correct behavior for rotation.
+    return (value << s) | (value >> (CHUNK_BITS - s));
+}
+
+// Performs a circular (rotate) right shift on a 64-bit unsigned integer.
+static inline uint64_t u64_circular_right_shift(uint64_t value, int shift) {
+    // The modulo operator ensures the shift amount is always within [0, CHUNK_BITS-1],
+    // preventing undefined behavior.
+    int s = shift % CHUNK_BITS;
+    if (s == 0) return value;
+    // The right-shift on the unsigned 'value' is a well-defined logical shift.
+    return (value >> s) | (value << (CHUNK_BITS - s));
+}
+
 // Helper to get a specific bit from a chunk array, matching Python's out-of-bounds logic
-static int get_bit(int64_t n, int64_t block_size, const uint64_t* chunks, int64_t num_chunks) {
+static inline int get_bit(int64_t n, int64_t block_size, const uint64_t* chunks, int64_t num_chunks) {
     if (n < 0 || n >= block_size) return 0;
     // Bit ordering: chunk_index progresses block-wise, bit_index is LSB-first within a chunk.
     int64_t chunk_index = n / CHUNK_BITS;
     int bit_index = n % CHUNK_BITS;
-    if (chunk_index >= num_chunks) return 0; // Should not happen with correct logic but safe
-    return (chunks[chunk_index] >> bit_index) & 1;
+    if (chunk_index >= num_chunks) return 0;
+    return (int)((chunks[chunk_index] >> bit_index) & 1ULL);
 }
 
 /**
  * @brief Generates a phrased random value by decoding a deterministically generated bitstream.
  * @details This algorithm is stateless. For any given frame, it calculates its state by:
  * 1. Finding the start of its macro-block (`outer_anchor`).
- * 2. Generating one or more raw bitstreams for the block.
- * 3. Applying transformations (intra-stream op) to each stream, possibly in pairs for dynamic ops.
- * 4. Combining the transformed streams (inter-stream op).
- * 5. Decoding the final bitstream to produce phrased holds and jumps based on bit-flips.
- *
- * int64_t frame: The current frame or time input.
- * int64_t block_size: The size of the macro-rhythm in frames. Must be > 0.
- * int streams_number: The number of parallel bitstreams to generate.
- * int64_t streams_offset: The frame offset between each parallel stream's seed.
- * const char* intra_op: The unary (intra-stream) operation.
- *      Static ops: "none", "not", "lshift", "rshift", "rotl", "rotr".
- *      Dynamic ops: "lshift_dynamic", "rshift_dynamic", "rotl_dynamic", "rotr_dynamic".
- * int dynamic_shift_bits: For dynamic ops, the number of controller bits to read
- *      to determine the shift/rotate amount (1-6 when chunk_bits=64).
- * int static_shift_amount: For static ops, the fixed number of bits to shift/rotate.
- * const char* inter_op: The binary (inter-stream) operation to combine multiple
- *      transformed streams. Options: "xor", "or", "and".
- * int64_t value_seed_offset: An additional seed offset for the final value calculation.
+ * 2. Evaluating either a single routed active stream (FPSR_BD_INTER_SWITCH) or all N parallel streams.
+ * 3. Applying unary/paired transformations (`intraOp`).
+ * 4. Combining streams with bitwise operations (`interOp`).
+ * 5. Scanning backwards for the last bit-flip to generate a phrase-locked seed.
+ * 
+ * int64_t frame: The current frame or time input coordinate.
+ * int64_t blockSize: The size of the macro-rhythm in frames (must be > 0).
+ * int streamsNumber: The number of parallel bitstreams to generate (clamped to >= 1).
+ * int64_t streamsOffset: Frame seed offset added per stream index (k * streamsOffset).
+ * int intraOp: Intra-stream operation mode (see FPSR_BdIntraOp):
+ *      --- Static Operations (single stream, fixed shift) ---
+ *      0: FPSR_BD_INTRA_NONE           - Bypass: raw bitstream unmodified.
+ *      1: FPSR_BD_INTRA_NOT            - Invert: bitwise NOT (~x) flips every bit.
+ *      2: FPSR_BD_INTRA_LSHIFT         - Static Left Shift: x << staticShiftAmount (zeros shifted in at LSB).
+ *      3: FPSR_BD_INTRA_RSHIFT         - Static Right Shift: x >> staticShiftAmount (zeros shifted in at MSB).
+ *      4: FPSR_BD_INTRA_ROTL           - Static Circular Left Rotation: bits shifted off MSB wrap around to LSB.
+ *      5: FPSR_BD_INTRA_ROTR           - Static Circular Right Rotation: bits shifted off LSB wrap around to MSB.
+ *      --- Dynamic Operations (stream pairs: even = payload data, odd = shift controller) ---
+ *      6: FPSR_BD_INTRA_LSHIFT_DYNAMIC - Dynamic Left Shift: payload shifted left by controller chunk bits.
+ *      7: FPSR_BD_INTRA_RSHIFT_DYNAMIC - Dynamic Right Shift: payload shifted right by controller chunk bits.
+ *      8: FPSR_BD_INTRA_ROTL_DYNAMIC   - Dynamic Circular Left Rotation: payload rotated left by controller chunk bits.
+ *      9: FPSR_BD_INTRA_ROTR_DYNAMIC   - Dynamic Circular Right Rotation: payload rotated right by controller chunk bits.
+ * int dynamicShiftBits: For dynamic ops (6-9), the bit-depth of the controller window (clamped to [1, 6]).
+ *      Specifies how many lower bits of each controller chunk are read to determine shift amount:
+ *      e.g., 3 bits = shift range [0, 7]; 6 bits = full 64-bit chunk shift range [0, 63].
+ * int staticShiftAmount: For static shift/rotate ops (2-5), the fixed bit count to shift (masked to [0, 63]).
+ * int interOp: Inter-stream combination operation (see FPSR_BdInterOp):
+ *      0: FPSR_BD_INTER_SWITCH - Time-Division Multiplexing: evaluates ONLY the active stream chosen by macroPeriod (O(1) compute).
+ *      1: FPSR_BD_INTER_XOR    - Modulo-2 parity sum across all streams (^). Default multi-stream mode.
+ *      2: FPSR_BD_INTER_OR     - Bitwise envelope union (|): high bit density / dense pulse clusters.
+ *      3: FPSR_BD_INTER_AND    - Bitwise envelope intersection (&): low bit density / sparse syncopated pulses.
+ * int64_t macroPeriod: Switch interval in frames (active only when interOp == FPSR_BD_INTER_SWITCH / 0).
+ * int64_t macroPeriodOffset: Clock phase offset for the switch clock (active only when interOp == FPSR_BD_INTER_SWITCH / 0).
+ * int64_t valueSeedOffset: Spatial hash offset added to the final output seed to decorrelate values.
  * @return A deterministic, phrased pseudo-random double between 0.0 and 1.0.
  */
 double fpsr_bd_base(
     int64_t frame,
-    int64_t block_size,
-    int streams_number,
-    int64_t streams_offset,
-    const char* intra_op,
-    int dynamic_shift_bits,
-    int static_shift_amount,
-    const char* inter_op,
-    int64_t value_seed_offset
+    int64_t blockSize,
+    int streamsNumber,
+    int64_t streamsOffset,
+    int intraOp,
+    int dynamicShiftBits,
+    int staticShiftAmount,
+    int interOp,
+    int64_t macroPeriod,
+    int64_t macroPeriodOffset,
+    int64_t valueSeedOffset
 ) {
-    if (block_size <= 0) block_size = 1;
-    if (streams_number < 1) streams_number = 1;
+    if (blockSize <= 0) blockSize = 1;
+    if (streamsNumber < 1) streamsNumber = 1;
+    if (macroPeriod < 1) macroPeriod = 1;
+    if (intraOp < FPSR_BD_INTRA_NONE || intraOp > FPSR_BD_INTRA_ROTR_DYNAMIC) {
+        intraOp = FPSR_BD_INTRA_NONE;
+    }
+    if (interOp < FPSR_BD_INTER_SWITCH || interOp > FPSR_BD_INTER_AND) {
+        interOp = FPSR_BD_INTER_XOR;
+    }
     
     // --- Hardening: Sanitize static_shift_amount to prevent Undefined Behavior ---
     // This ensures the shift is always within the valid range [0, 63].
-    int sanitized_static_shift = static_shift_amount & (CHUNK_BITS - 1);
+    int sanitized_static_shift = staticShiftAmount & (CHUNK_BITS - 1);
+    int is_dynamic = (intraOp >= FPSR_BD_INTRA_LSHIFT_DYNAMIC && intraOp <= FPSR_BD_INTRA_ROTR_DYNAMIC);
+
+    // max_bits_for_shift is ceil(log2(CHUNK_BITS)), which is 6 for 64-bit chunks.
+    int max_bits_for_shift = 6;
+    int bit_mask_size = dynamicShiftBits;
+    if (bit_mask_size < 1) bit_mask_size = 1;
+    if (bit_mask_size > max_bits_for_shift) bit_mask_size = max_bits_for_shift;
+    uint64_t bit_mask = (1ULL << bit_mask_size) - 1ULL;
 
     // --- Step 1: Find the Outer Anchor for the macro-block ---
-    int64_t outer_anchor = i64_align_down(frame, block_size);
-    int64_t num_chunks = (block_size + (CHUNK_BITS - 1)) / CHUNK_BITS;
+    int64_t outer_anchor = i64_align_down(frame, blockSize);
+    int64_t num_chunks = (blockSize + (CHUNK_BITS - 1)) / CHUNK_BITS;
+    // safer memory allocation with overflow checks
+    size_t chunk_data_sz = (size_t)num_chunks * sizeof(uint64_t);
 
+    // =========================================================================
+    // BRANCH A: Fast-Path Single-Stream Phrasing (interOp == FPSR_BD_INTER_SWITCH)
+    // =========================================================================
+    // Only the single active stream 'k' (and its paired controller if dynamic) is evaluated.
+    if (interOp == FPSR_BD_INTER_SWITCH) {
+        int64_t switched_frame = frame + macroPeriodOffset;
+        int64_t macro_cycle_idx;
+        if (switched_frame >= 0) {
+            macro_cycle_idx = switched_frame / macroPeriod;
+        } else {
+            macro_cycle_idx = (switched_frame - (macroPeriod - 1)) / macroPeriod;
+        }
+        int64_t active_k = i64_floor_mod(macro_cycle_idx, (int64_t)streamsNumber);
+
+        // Needs at most 2 streams: active data stream and paired controller stream (if dynamic)
+        uint64_t* final_chunks = (uint64_t*)malloc(chunk_data_sz * (is_dynamic ? 2 : 1));
+        if (!final_chunks) return 0.0;
+
+        uint64_t* data_stream = final_chunks;
+        int64_t stream_seed = outer_anchor + (active_k * streamsOffset);
+        for (int64_t j = 0; j < num_chunks; ++j) {
+            data_stream[j] = splitmix64((uint64_t)(stream_seed + j));
+        }
+
+        // Apply intra-stream transformation
+        if (is_dynamic && streamsNumber > 1) {
+            uint64_t* controller_stream = final_chunks + num_chunks;
+            int64_t ctrl_k = (active_k + 1) % streamsNumber;
+            int64_t ctrl_seed = outer_anchor + (ctrl_k * streamsOffset);
+            for (int64_t j = 0; j < num_chunks; ++j) {
+                uint64_t ctrl_val = splitmix64((uint64_t)(ctrl_seed + j));
+                int dynamic_shift = (int)(ctrl_val & bit_mask);
+                switch (intraOp) {
+                    case FPSR_BD_INTRA_LSHIFT_DYNAMIC: data_stream[j] = data_stream[j] << (dynamic_shift % CHUNK_BITS); break;
+                    case FPSR_BD_INTRA_RSHIFT_DYNAMIC: data_stream[j] = data_stream[j] >> (dynamic_shift % CHUNK_BITS); break;
+                    case FPSR_BD_INTRA_ROTL_DYNAMIC:   data_stream[j] = u64_circular_left_shift(data_stream[j], dynamic_shift); break;
+                    case FPSR_BD_INTRA_ROTR_DYNAMIC:   data_stream[j] = u64_circular_right_shift(data_stream[j], dynamic_shift); break;
+                    default: break;
+                }
+            }
+        } else if (!is_dynamic) {
+            for (int64_t j = 0; j < num_chunks; ++j) {
+                switch (intraOp) {
+                    case FPSR_BD_INTRA_NOT:    data_stream[j] = ~data_stream[j]; break;
+                    case FPSR_BD_INTRA_LSHIFT: data_stream[j] = data_stream[j] << sanitized_static_shift; break;
+                    case FPSR_BD_INTRA_RSHIFT: data_stream[j] = data_stream[j] >> sanitized_static_shift; break;
+                    case FPSR_BD_INTRA_ROTL:   data_stream[j] = u64_circular_left_shift(data_stream[j], sanitized_static_shift); break;
+                    case FPSR_BD_INTRA_ROTR:   data_stream[j] = u64_circular_right_shift(data_stream[j], sanitized_static_shift); break;
+                    default: break;
+                }
+            }
+        }
+
+        // Decode bitstream: find last bit flip position
+        int64_t current_pos_in_block = frame - outer_anchor;
+        int64_t last_flip_pos = 0;
+        for (int64_t i = current_pos_in_block; i > 0; --i) {
+            if (get_bit(i, blockSize, data_stream, num_chunks) != get_bit(i - 1, blockSize, data_stream, num_chunks)) {
+                last_flip_pos = i;
+                break;
+            }
+        }
+
+        uint64_t final_seed = (uint64_t)outer_anchor + (uint64_t)last_flip_pos + (uint64_t)valueSeedOffset + (uint64_t)active_k;
+        double result = portable_rand_u64(final_seed);
+        free(final_chunks);
+        return result;
+    }
+
+    // =========================================================================
+    // BRANCH B: Full Multi-Stream Compositing Modes (XOR, OR, AND)
+    // =========================================================================
     // --- Safer Memory Allocation with comprehensive overflow checks ---
-    size_t chunk_data_sz = num_chunks * sizeof(uint64_t);
-
-    // --- FIX: Added comprehensive overflow checks ---
-    // Check multiplication for total_chunk_data_sz
-    if (streams_number > 0 && (SIZE_MAX / (size_t)streams_number < chunk_data_sz)) {
+    if (streamsNumber > 0 && (SIZE_MAX / (size_t)streamsNumber < chunk_data_sz)) {
         fprintf(stderr, "ERROR in fpsr_bd_base: Overflow calculating total_chunk_data_sz. Returning 0.0.\n");
-        return 0.0; // Overflow
+        return 0.0;
     }
-    size_t total_chunk_data_sz = (size_t)streams_number * chunk_data_sz;
+    size_t total_chunk_data_sz = (size_t)streamsNumber * chunk_data_sz;
 
-    // Check multiplication for ptr_arrays_sz
-    if ((SIZE_MAX / sizeof(uint64_t*)) / 2 < (size_t)streams_number) {
+    if ((SIZE_MAX / sizeof(uint64_t*)) / 2 < (size_t)streamsNumber) {
         fprintf(stderr, "ERROR in fpsr_bd_base: Overflow calculating ptr_arrays_sz. Returning 0.0.\n");
-        return 0.0; // Overflow check
+        return 0.0;
     }
-    size_t ptr_arrays_sz = (size_t)streams_number * sizeof(uint64_t*) * 2; // raw_streams pointers + transformed_streams pointers
+    size_t ptr_arrays_sz = (size_t)streamsNumber * sizeof(uint64_t*) * 2; // raw_streams pointers + transformed_streams pointers
 
-    // Check additions for total_alloc_size
     if (SIZE_MAX - ptr_arrays_sz < chunk_data_sz) {
         fprintf(stderr, "ERROR in fpsr_bd_base: Overflow calculating total_alloc_size (step 1). Returning 0.0.\n");
-        return 0.0; // Overflow check
+        return 0.0;
     }
     size_t temp_size = ptr_arrays_sz + chunk_data_sz; // Size for pointers + final_chunks
     if (SIZE_MAX - temp_size < 2 * total_chunk_data_sz) {
         fprintf(stderr, "ERROR in fpsr_bd_base: Overflow calculating total_alloc_size (step 2). Returning 0.0.\n");
-        return 0.0; // Overflow check (adding space for raw_streams + transformed_streams)
+        return 0.0;
     }
     size_t total_alloc_size = temp_size + (2 * total_chunk_data_sz); // final calculation
 
     void* buffer_base = malloc(total_alloc_size);
-    if (!buffer_base) { 
+    if (!buffer_base) {
         fprintf(stderr, "ERROR in fpsr_bd_base: malloc failed to allocate %zu bytes. Returning 0.0.\n", total_alloc_size);
-        return 0.0; // Allocation failed, return neutral value.
-    } 
-    
+        return 0.0;
+    }
+
     // Carve up the single buffer into the pointer arrays and per-stream chunk arrays.
     uint8_t* p = (uint8_t*)buffer_base;
     uint64_t** raw_streams = (uint64_t**)p;
-    p += streams_number * sizeof(uint64_t*);
+    p += streamsNumber * sizeof(uint64_t*);
     uint64_t** transformed_streams = (uint64_t**)p;
-    p += streams_number * sizeof(uint64_t*);
-    
-    for (int i = 0; i < streams_number; ++i) {
+    p += streamsNumber * sizeof(uint64_t*);
+
+    for (int i = 0; i < streamsNumber; ++i) {
         raw_streams[i] = (uint64_t*)p;
         p += chunk_data_sz;
     }
-    for (int i = 0; i < streams_number; ++i) {
+    for (int i = 0; i < streamsNumber; ++i) {
         transformed_streams[i] = (uint64_t*)p;
         p += chunk_data_sz;
     }
     uint64_t* final_chunks = (uint64_t*)p;
 
     // --- Safety: Initialize transformed_streams to zero ---
-    for (int i = 0; i < streams_number; ++i) {
+    for (int i = 0; i < streamsNumber; ++i) {
         memset(transformed_streams[i], 0, chunk_data_sz);
     }
-    
+
     // --- Step 2: Generate the raw bitstream(s) for the entire block ---
-    for (int i = 0; i < streams_number; ++i) {
+    for (int i = 0; i < streamsNumber; ++i) {
         // Casting negative offsets to uint64_t is well-defined and deterministic.
-        int64_t stream_seed = outer_anchor + (i * streams_offset);
-        for (int j = 0; j < num_chunks; ++j) {
+        int64_t stream_seed = outer_anchor + (i * streamsOffset);
+        for (int64_t j = 0; j < num_chunks; ++j) {
             raw_streams[i][j] = splitmix64((uint64_t)(stream_seed + j));
         }
     }
-    
-    // --- Step 3: Apply Intra-Stream Transformations ---
-    int is_dynamic = (strcmp(intra_op, "lshift_dynamic") == 0 || strcmp(intra_op, "rshift_dynamic") == 0 ||
-                      strcmp(intra_op, "rotl_dynamic") == 0 || strcmp(intra_op, "rotr_dynamic") == 0);
 
-    int num_transformed_streams = is_dynamic ? (streams_number / 2 + streams_number % 2) : streams_number;
+    // --- Step 3: Apply Intra-Stream Transformations ---
+    int num_transformed_streams = is_dynamic ? (streamsNumber / 2 + streamsNumber % 2) : streamsNumber;
 
     if (is_dynamic) {
         // For dynamic ops, streams are processed in pairs (data, controller).
-        for (int i = 0; i < streams_number / 2; ++i) {
+        for (int i = 0; i < streamsNumber / 2; ++i) {
             int data_idx = i * 2;
             int controller_idx = i * 2 + 1;
-            int target_idx = i; // Simplified index for clarity
+            int target_idx = i;
 
             uint64_t* data_stream = raw_streams[data_idx];
             uint64_t* controller_stream = raw_streams[controller_idx];
-            
-            // max_bits_for_shift is ceil(log2(CHUNK_BITS)), which is 6 for 64.
-            int max_bits_for_shift = 6;
-            int bit_mask_size = dynamic_shift_bits;
-            if (bit_mask_size < 1) bit_mask_size = 1;
-            if (bit_mask_size > max_bits_for_shift) bit_mask_size = max_bits_for_shift;
-            uint64_t bit_mask = (1ULL << bit_mask_size) - 1;
 
-            for (int j = 0; j < num_chunks; ++j) {
-                int dynamic_shift = (controller_stream[j] & bit_mask); // Shift amount is derived from controller
-                if (strcmp(intra_op, "lshift_dynamic") == 0) transformed_streams[target_idx][j] = data_stream[j] << (dynamic_shift % CHUNK_BITS);
-                else if (strcmp(intra_op, "rshift_dynamic") == 0) transformed_streams[target_idx][j] = data_stream[j] >> (dynamic_shift % CHUNK_BITS);
-                else if (strcmp(intra_op, "rotl_dynamic") == 0) transformed_streams[target_idx][j] = u64_circular_left_shift(data_stream[j], dynamic_shift);
-                else if (strcmp(intra_op, "rotr_dynamic") == 0) transformed_streams[target_idx][j] = u64_circular_right_shift(data_stream[j], dynamic_shift);
+            for (int64_t j = 0; j < num_chunks; ++j) {
+                int dynamic_shift = (int)(controller_stream[j] & bit_mask); // Shift amount is derived from controller
+                switch (intraOp) {
+                    case FPSR_BD_INTRA_LSHIFT_DYNAMIC: transformed_streams[target_idx][j] = data_stream[j] << (dynamic_shift % CHUNK_BITS); break;
+                    case FPSR_BD_INTRA_RSHIFT_DYNAMIC: transformed_streams[target_idx][j] = data_stream[j] >> (dynamic_shift % CHUNK_BITS); break;
+                    case FPSR_BD_INTRA_ROTL_DYNAMIC:   transformed_streams[target_idx][j] = u64_circular_left_shift(data_stream[j], dynamic_shift); break;
+                    case FPSR_BD_INTRA_ROTR_DYNAMIC:   transformed_streams[target_idx][j] = u64_circular_right_shift(data_stream[j], dynamic_shift); break;
+                    default: transformed_streams[target_idx][j] = data_stream[j]; break;
+                }
             }
         }
         // If there's an odd number of streams, the last one is unpaired and copied directly.
-        if (streams_number % 2 != 0) {
-            int last_raw_idx = streams_number - 1;
+        if (streamsNumber % 2 != 0) {
+            int last_raw_idx = streamsNumber - 1;
             int last_target_idx = num_transformed_streams - 1;
             memcpy(transformed_streams[last_target_idx], raw_streams[last_raw_idx], chunk_data_sz);
         }
     } else { // Static operations
-        for (int i = 0; i < streams_number; ++i) {
-            for (int j = 0; j < num_chunks; ++j) {
-                if (strcmp(intra_op, "not") == 0) transformed_streams[i][j] = ~raw_streams[i][j];
-                else if (strcmp(intra_op, "lshift") == 0) transformed_streams[i][j] = raw_streams[i][j] << sanitized_static_shift;
-                else if (strcmp(intra_op, "rshift") == 0) transformed_streams[i][j] = raw_streams[i][j] >> sanitized_static_shift;
-                else if (strcmp(intra_op, "rotl") == 0) transformed_streams[i][j] = u64_circular_left_shift(raw_streams[i][j], sanitized_static_shift);
-                else if (strcmp(intra_op, "rotr") == 0) transformed_streams[i][j] = u64_circular_right_shift(raw_streams[i][j], sanitized_static_shift);
-                else transformed_streams[i][j] = raw_streams[i][j]; // "none"
+        for (int i = 0; i < streamsNumber; ++i) {
+            for (int64_t j = 0; j < num_chunks; ++j) {
+                switch (intraOp) {
+                    case FPSR_BD_INTRA_NOT:    transformed_streams[i][j] = ~raw_streams[i][j]; break;
+                    case FPSR_BD_INTRA_LSHIFT: transformed_streams[i][j] = raw_streams[i][j] << sanitized_static_shift; break;
+                    case FPSR_BD_INTRA_RSHIFT: transformed_streams[i][j] = raw_streams[i][j] >> sanitized_static_shift; break;
+                    case FPSR_BD_INTRA_ROTL:   transformed_streams[i][j] = u64_circular_left_shift(raw_streams[i][j], sanitized_static_shift); break;
+                    case FPSR_BD_INTRA_ROTR:   transformed_streams[i][j] = u64_circular_right_shift(raw_streams[i][j], sanitized_static_shift); break;
+                    default:                   transformed_streams[i][j] = raw_streams[i][j]; break; // "none"
+                }
             }
         }
     }
-    
+
     // --- Step 4: Combine Streams with Inter-Stream Operation ---
     if (num_transformed_streams > 0) {
         memcpy(final_chunks, transformed_streams[0], chunk_data_sz);
         for (int i = 1; i < num_transformed_streams; ++i) {
-            for (int j = 0; j < num_chunks; ++j) {
-                if (strcmp(inter_op, "or") == 0) final_chunks[j] |= transformed_streams[i][j];
-                else if (strcmp(inter_op, "and") == 0) final_chunks[j] &= transformed_streams[i][j];
-                else final_chunks[j] ^= transformed_streams[i][j]; // "xor" is default
+            for (int64_t j = 0; j < num_chunks; ++j) {
+                if (interOp == FPSR_BD_INTER_OR) {
+                    final_chunks[j] |= transformed_streams[i][j];
+                } else if (interOp == FPSR_BD_INTER_AND) {
+                    final_chunks[j] &= transformed_streams[i][j];
+                } else {
+                    final_chunks[j] ^= transformed_streams[i][j]; // "xor" is default
+                }
             }
         }
     } else {
         memset(final_chunks, 0, chunk_data_sz);
     }
-    
+
     // --- Step 5: Decode the final bitstream ---
     int64_t current_pos_in_block = frame - outer_anchor;
     int64_t last_flip_pos = 0;
@@ -1010,21 +1308,21 @@ double fpsr_bd_base(
     // If no flip is found (constant bitstream), last_flip_pos remains 0.
     // The hold is defined by the distance to this last flip.
     for (int64_t i = current_pos_in_block; i > 0; --i) {
-        if (get_bit(i, block_size, final_chunks, num_chunks) != get_bit(i - 1, block_size, final_chunks, num_chunks)) {
+        if (get_bit(i, blockSize, final_chunks, num_chunks) != get_bit(i - 1, blockSize, final_chunks, num_chunks)) {
             last_flip_pos = i;
             break;
         }
     }
-    
+
     // --- Step 6: Generate the final random value from the last bit-flip position ---
     // The seed is a combination of the block start, the position of the last flip,
     // and a user-provided offset, ensuring a unique value for each held segment.
-    uint64_t final_seed = (uint64_t)outer_anchor + (uint64_t)last_flip_pos + (uint64_t)value_seed_offset;
+    uint64_t final_seed = (uint64_t)outer_anchor + (uint64_t)last_flip_pos + (uint64_t)valueSeedOffset;
     double result = portable_rand_u64(final_seed);
 
     // --- Cleanup for heap allocation ---
     free(buffer_base);
-    
+
     return result;
 }
 
@@ -1111,33 +1409,33 @@ int main() {
         
         else if (algo == 1) {
             // --------------------------------------------------------------------------
-            // Sample code to call the FPS-R:TM function
+            // Sample code to call the FPS-R:TM function (Toggled Modulo)
             // --------------------------------------------------------------------------
             // Parameters
-            // int frame = 100;           // Replace with the current frame value
-            int periodA = 8;              // The first hold duration
-            int periodB = 5;              // The second hold duration
-            int periodSwitch = 6;         // The toggle happens every 6 frames
-            int periodSwitchOffset = 15;  // offsets the toggle clock
-            int periodAOffset = 0;        // offsets the hold phase during period A
-            int periodBOffset = 23;       // offsets the hold phase during period B
-            int valueSeedOffset = 0;      // seed offset for final value hashing
-            int finalRandSwitch = 1;      // 1 to apply the final randomisation step, 0 to skip it
+            // int frame = 100;              // Replace with the current frame value
+            int64_t periodA = 8;             // The first hold duration (in frames)
+            int64_t periodB = 5;             // The second hold duration (in frames)
+            int64_t macroPeriod = 6;         // The toggle interval to switch between periodA and periodB
+            int64_t macroPeriodOffset = 15;  // Phase offset for the toggle clock
+            int64_t periodAOffset = 0;       // Phase offset for the hold plateau during period A
+            int64_t periodBOffset = 23;      // Phase offset for the hold plateau during period B
+            int64_t valueSeedOffset = 0;     // Spatial hash seed offset for final value hashing
+            int finalRandSwitch = 1;         // 1 to apply the final randomisation step, 0 to skip it
             
             // Call the FPS-R:TM function
-            // call to fpsr_tm for the current frame
+            // call to fpsr_tm_base for the current frame
             randVal = 
                 (float)fpsr_tm_base(
-                    (int64_t)frame, (int64_t)periodA, (int64_t)periodB, 
-                    (int64_t)periodSwitch, (int64_t)periodSwitchOffset,
-                    (int64_t)periodAOffset, (int64_t)periodBOffset,
+                    (int64_t)frame, periodA, periodB, 
+                    macroPeriod, macroPeriodOffset,
+                    periodAOffset, periodBOffset,
                     valueSeedOffset, finalRandSwitch);
-            // another call to fpsr_tm for the previous frame
+            // another call to fpsr_tm_base for the previous frame
             randVal_previous = 
                 (float)fpsr_tm_base(
-                    (int64_t)(frame - 1), (int64_t)periodA, (int64_t)periodB, 
-                    (int64_t)periodSwitch, (int64_t)periodSwitchOffset,
-                    (int64_t)periodAOffset, (int64_t)periodBOffset,
+                    (int64_t)(frame - 1), periodA, periodB, 
+                    macroPeriod, macroPeriodOffset,
+                    periodAOffset, periodBOffset,
                     valueSeedOffset, finalRandSwitch);
             changed = 0;
             if (randVal != randVal_previous) {
@@ -1145,7 +1443,7 @@ int main() {
             }
         }
         
-                else if (algo == 2) {
+        else if (algo == 2) {
             // --------------------------------------------------------------------------
             // Sample code to call the FPS-R:QS function (Multi-Stream Generalised)
             // --------------------------------------------------------------------------
@@ -1158,84 +1456,113 @@ int main() {
             // 3: FPSR_INTER_RING_MOD (Bipolar 4-quadrant product, zero level decay)
             // 4: FPSR_INTER_MIN      (Envelope intersection / analog AND)
             // 5: FPSR_INTER_MAX      (Envelope union / analog OR)
-            int inter_op = FPSR_INTER_RING_MOD; 
-            int64_t macroPeriod = 18;         // Switch interval (active when inter_op == 0)
-            int64_t macroPeriodOffset = 0;    // Master switch clock phase offset
-            double baseWaveFreq = 0.007;      // Base carrier wave frequency
-            double freqMultMin = 1.0;         // Stream frequency multiplier floor
-            double freqMultMax = 4.5;         // Stream frequency multiplier ceiling
-            int64_t streamsBaseOffset = 24;   // Linear phase offset increment per stream
-            int64_t phaseOffsetJitter = 16;   // Stochastic phase jitter bounds
-            int64_t quantDurMin = 8;          // Minimum plateau hold duration
-            int64_t quantDurMax = 17;         // Maximum plateau hold duration
-            int quantLevelMin = 4;            // Minimum discrete quantization levels
-            int quantLevelMax = 12;           // Maximum discrete quantization levels
-            int64_t freqSeed = 101;           // Procedural seed for frequency spread
-            int64_t phaseSeed = 202;          // Procedural seed for phase spread
-            int64_t durSeed = 303;            // Procedural seed for duration spread
-            int64_t valueSeedOffset = 0;      // Final spatial hash seed offset
-            int finalRandSwitch = 1;          // 1 for hashed output, 0 for raw wave
+            int inter_op = FPSR_INTER_RING_MOD; // Inter-stream operation (0: switch, 1: add, 2: average, 3: ring mod, 4: min, 5: max)
+            // Waveform mode:
+            // 0: FPSR_WAVE_ALL_SINE          - Pure Sine: all streams use the default unipolar sine LUT
+            // 1: FPSR_WAVE_ALL_CUSTOM        - Pure Custom: all streams use the caller-provided custom LUT
+            // 2: FPSR_WAVE_ALT_SINE_FIRST    - Ping-Pong: even stream = Sine, odd stream = Custom
+            // 3: FPSR_WAVE_ALT_CUST_FIRST    - Ping-Pong: even stream = Custom, odd stream = Sine
+            // 4: FPSR_WAVE_SPLIT_HALF        - Harmonic Split: lower half = Sine, upper half = Custom
+            // 5: FPSR_WAVE_SOLO_LEAD         - Solo Lead: stream 0 = Custom, streams 1..N-1 = Sine
+            // 6: FPSR_WAVE_MORPH_ASCEND      - Linear Gradient Morph: stream 0 (Sine) -> stream N-1 (Custom)
+            // 7: FPSR_WAVE_MORPH_DESCEND     - Linear Gradient Morph: stream 0 (Custom) -> stream N-1 (Sine)
+            // 8: FPSR_WAVE_MORPH_BELL        - Bell-Curve Morph: Custom concentrated in center streams
+            // 9: FPSR_WAVE_STOCHASTIC_COIN   - Discrete Coin-Flip: deterministic 50/50 split via waveSeed
+            // 10: FPSR_WAVE_STOCHASTIC_MORPH - Continuous Timbre Scatter: procedural mix ratio per stream
+            int wave_mode = FPSR_WAVE_ALL_SINE; // Timbre mode (0: all sine, 1: all custom, 2: alt, ...)
+            int64_t macroPeriod = 18;           // Switch interval (active when inter_op == 0)
+            int64_t macroPeriodOffset = 0;      // Master switch clock phase offset
+            double baseWaveFreq = 0.007;        // Base carrier wave frequency
+            double freqMultMin = 1.0;           // Stream frequency multiplier floor
+            double freqMultMax = 4.5;           // Stream frequency multiplier ceiling
+            int64_t streamsBaseOffset = 24;     // Linear phase offset increment per stream
+            int64_t phaseOffsetJitter = 16;     // Stochastic phase jitter bounds ([-16, +16])
+            int64_t quantDurMin = 8;            // Minimum plateau hold duration
+            int64_t quantDurMax = 17;           // Maximum plateau hold duration
+            int quantLevelMin = 4;              // Minimum discrete quantization levels
+            int quantLevelMax = 12;             // Maximum discrete quantization levels
+            int64_t freqSeed = 101;             // Procedural seed for frequency spread
+            int64_t phaseSeed = 202;            // Procedural seed for phase spread
+            int64_t durSeed = 303;              // Procedural seed for duration spread
+            int64_t waveSeed = 404;             // Procedural seed for stochastic wave stack phrasing
+            int64_t valueSeedOffset = 0;        // Final spatial hash seed offset
+            int finalRandSwitch = 1;            // 1 for hashed output, 0 for raw wave
 
             // Wavetable configuration: NULL for canonical sine (&FPSR_DEFAULT_SINE_WAVETABLE)
-            const FPSR_Wavetable* wavetable = NULL;
+            const FPSR_Wavetable* custom_wt = NULL;
             
             // call to fpsr_qs_base for the current frame
             randVal = (float)fpsr_qs_base(
-                (int64_t)frame, streamsNumber, inter_op, macroPeriod, macroPeriodOffset,
+                (int64_t)frame, streamsNumber, inter_op, wave_mode, macroPeriod, macroPeriodOffset,
                 baseWaveFreq, freqMultMin, freqMultMax, streamsBaseOffset,
                 phaseOffsetJitter, quantDurMin, quantDurMax, quantLevelMin,
-                quantLevelMax, freqSeed, phaseSeed, durSeed,
-                valueSeedOffset, finalRandSwitch, wavetable);
+                quantLevelMax, freqSeed, phaseSeed, durSeed, waveSeed,
+                valueSeedOffset, finalRandSwitch, custom_wt);
             
             // another call to fpsr_qs_base for the previous frame
             randVal_previous = (float)fpsr_qs_base(
-                (int64_t)(frame - 1), streamsNumber, inter_op, macroPeriod, macroPeriodOffset,
+                (int64_t)(frame - 1), streamsNumber, inter_op, wave_mode, macroPeriod, macroPeriodOffset,
                 baseWaveFreq, freqMultMin, freqMultMax, streamsBaseOffset,
                 phaseOffsetJitter, quantDurMin, quantDurMax, quantLevelMin,
-                quantLevelMax, freqSeed, phaseSeed, durSeed,
-                valueSeedOffset, finalRandSwitch, wavetable);
+                quantLevelMax, freqSeed, phaseSeed, durSeed, waveSeed,
+                valueSeedOffset, finalRandSwitch, custom_wt);
             
             changed = 0; // Variable to track if the value has changed
             if (randVal != randVal_previous) {
                 changed = 1; // Mark as changed if the value has changed from the previous frame
             }
-        }
-
-        
+        }        
         else if (algo == 3) {
             // --------------------------------------------------------------------------
-            // Sample code to call the FPS-R:BD function
+            // Sample code to call the FPS-R:BD function (Bitwise Decode)
             // --------------------------------------------------------------------------
             // Parameters
-            int64_t p_block_size = 64; // size of the macro-rhythm in frames
-            int p_streams_number = 2; // number of parallel bitstreams to generate
-            int64_t p_streams_offset = 10; // frame offset between each parallel stream's seed
-            const char* p_intra_op = "rotl_dynamic"; // The unary (intra-stream) operation.
-                // p_intra_op modes:
-                //      Static ops: "none", "not", "lshift", "rshift", "rotl", "rotr".
-                //      Dynamic ops: "lshift_dynamic", "rshift_dynamic", "rotl_dynamic", "rotr_dynamic".
-            int p_dynamic_shift_bits = 6; // number of controller bits to read for dynamic ops
-            int p_static_shift_amount = 1; // fixed number of bits to shift/rotate for static ops
-            const char* p_inter_op = "xor"; // inter-stream operation to combine transformed streams
-                // p_inter_op modes:
-                //      The binary (inter-stream) operation to combine multiple
-                //      transformed streams. Options: "xor", "or", "and".
-            int64_t p_value_seed_offset = 78901; // additional seed offset for the final value calculation
+            int64_t blockSize = 64;           // Size of the macro-rhythm in frames (must be > 0)
+            int streamsNumber = 2;            // Number of parallel bitstreams to generate
+            int64_t streamsOffset = 10;       // Frame seed offset added per stream index (k * streamsOffset)
+            // Intra-stream operation (see FPSR_BdIntraOp):
+            //   --- Static Operations (single stream, fixed shift) ---
+            //   0: FPSR_BD_INTRA_NONE           - Bypass: raw bitstream unmodified
+            //   1: FPSR_BD_INTRA_NOT            - Invert: bitwise NOT (~x) flips every bit
+            //   2: FPSR_BD_INTRA_LSHIFT         - Static Left Shift: x << staticShiftAmount (zeros at LSB)
+            //   3: FPSR_BD_INTRA_RSHIFT         - Static Right Shift: x >> staticShiftAmount (zeros at MSB)
+            //   4: FPSR_BD_INTRA_ROTL           - Static Circular Left Rotation (MSB wraps to LSB)
+            //   5: FPSR_BD_INTRA_ROTR           - Static Circular Right Rotation (LSB wraps to MSB)
+            //   --- Dynamic Operations (stream pairs: even = payload data, odd = shift controller) ---
+            //   6: FPSR_BD_INTRA_LSHIFT_DYNAMIC - Dynamic Left Shift: payload shifted left by controller chunk bits
+            //   7: FPSR_BD_INTRA_RSHIFT_DYNAMIC - Dynamic Right Shift: payload shifted right by controller chunk bits
+            //   8: FPSR_BD_INTRA_ROTL_DYNAMIC   - Dynamic Circular Left Rotation: payload rotated left by controller bits
+            //   9: FPSR_BD_INTRA_ROTR_DYNAMIC   - Dynamic Circular Right Rotation: payload rotated right by controller bits
+            int intraOp = FPSR_BD_INTRA_ROTL_DYNAMIC;
+            int dynamicShiftBits = 6;         // Controller window bit-depth (clamped to [1, 6]; 6 = [0, 63] shift)
+            int staticShiftAmount = 1;        // Fixed bit shift count for static shift/rotate ops (masked to [0, 63])
+            // Inter-stream operation (see FPSR_BdInterOp):
+            //   0: FPSR_BD_INTER_SWITCH - Time-Division Multiplexing: evaluates ONLY the active stream chosen by macroPeriod (O(1))
+            //   1: FPSR_BD_INTER_XOR    - Modulo-2 parity sum across all streams (^). Default multi-stream mode
+            //   2: FPSR_BD_INTER_OR     - Bitwise envelope union (|): high bit density / dense pulse clusters
+            //   3: FPSR_BD_INTER_AND    - Bitwise envelope intersection (&): low bit density / sparse syncopated pulses
+            int interOp = FPSR_BD_INTER_XOR;
+            int64_t macroPeriod = 32;         // Switch interval in frames (active only when interOp == FPSR_BD_INTER_SWITCH / 0)
+            int64_t macroPeriodOffset = 0;    // Master switch clock phase offset (active only when interOp == FPSR_BD_INTER_SWITCH / 0)
+            int64_t valueSeedOffset = 78901;  // Spatial hash seed offset for final value decorrelation
 
+            // call to fpsr_bd_base for the current frame
             randVal = (float)fpsr_bd_base(
-                (int64_t)frame, p_block_size, p_streams_number, p_streams_offset,
-                p_intra_op, p_dynamic_shift_bits, p_static_shift_amount,
-                p_inter_op, p_value_seed_offset
+                (int64_t)frame, blockSize, streamsNumber, streamsOffset,
+                intraOp, dynamicShiftBits, staticShiftAmount,
+                interOp, macroPeriod, macroPeriodOffset, valueSeedOffset
             );
 
+            // another call to fpsr_bd_base for the previous frame
             randVal_previous = (float)fpsr_bd_base(
-                (int64_t)(frame - 1), p_block_size, p_streams_number, p_streams_offset,
-                p_intra_op, p_dynamic_shift_bits, p_static_shift_amount,
-                p_inter_op, p_value_seed_offset
+                (int64_t)(frame - 1), blockSize, streamsNumber, streamsOffset,
+                intraOp, dynamicShiftBits, staticShiftAmount,
+                interOp, macroPeriod, macroPeriodOffset, valueSeedOffset
             );
 
+            changed = 0; // Variable to track if the value has changed
             if (randVal != randVal_previous) {
-                changed = 1;
+                changed = 1; // Mark as changed if the value has changed from the previous frame
             }
         }
 
@@ -1245,4 +1572,3 @@ int main() {
     } // end of main for loop
     return 0;
 }
-
