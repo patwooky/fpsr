@@ -9,6 +9,15 @@ Copyright (c) 2025 Woo Ker Yang (Patrick Woo) patrickwoo.1976@gmail.com
 [英文版](./README.md) | [English README](./README.md)
 
 ---
+
+## 快速启动
+无需本地配置，直接在浏览器中交互式探索 FPS-R 框架及其算法：
+
+* **[FPS-R 可视化工具 (Visualiser)](./resources/code/html_javascript/fpsr_visualiser.html)：** 集交互式可视化、性能基准测试与一致性验证于一体的工具，通过多个模式与标签页覆盖全部四种 FPS-R 引擎。
+* **[FPS-R 拟合探索器 (Fit Explorer)](./resources/code/html_javascript/fpsr_fit.html)：** 曲线拟合工具，用于将 FPS-R 引擎及参数集直接匹配到用户提供的数据集。
+
+---
+
 ## 音频简介 (英语)
 一段播客风格的英语音频简介。
 

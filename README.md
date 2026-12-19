@@ -9,6 +9,16 @@ While every update aims for accuracy, some parts may still be incomplete or cont
 [中文版](./README-CH.md) | [Chinese README](./README-CH.md)
 
 ---
+
+## Quick Launch
+Explore the FPS-R framework and its algorithms interactively in the browser with no local setup required:
+
+* **[FPS-R Visualiser](./resources/code/html_javascript/fpsr_visualiser.html):** Interactive visualiser, performance benchmarking, and parity testing tool covering all four FPS-R engines across multiple modes and tabs.
+* **[FPS-R Fit Explorer](./resources/code/html_javascript/fpsr_fit.html):** Curve-fitting utility for matching an FPS-R engine and parameter set directly to a user-supplied dataset.
+
+
+---
+
 ## An Audio Introduction: Podcast-Style
 A Podcast Style Audio Introduction
 
@@ -17,6 +27,7 @@ Here is a high-level podcast audio commentary of the following content.
 <a href="https://patwooky.github.io/fpsr/resources/readme/audio/fpsr_readme.mp3" target="_blank">🎧 Listen Now: FPS-R and the Nature of Random</a>
 
 ---
+
 # Introduction: What is FPS-R?
 **FPS-R** is **Frame Persistent Stateless Randomisation**.
 
