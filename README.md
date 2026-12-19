@@ -16,7 +16,6 @@ Explore the FPS-R framework and its algorithms interactively in the browser with
 * **[FPS-R Visualiser](./resources/code/html_javascript/fpsr_visualiser.html):** Interactive visualiser, performance benchmarking, and parity testing tool covering all four FPS-R engines across multiple modes and tabs.
 * **[FPS-R Fit Explorer](./resources/code/html_javascript/fpsr_fit.html):** Curve-fitting utility for matching an FPS-R engine and parameter set directly to a user-supplied dataset.
 
-
 ---
 
 ## An Audio Introduction: Podcast-Style
